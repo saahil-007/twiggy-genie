@@ -1,0 +1,155 @@
+import { Hono } from 'hono';
+import { z } from 'zod';
+import type { AuthStore } from '../domain/auth.ts';
+import type { TwiggyDomainService } from '../domain/service.ts';
+import { handleRouteError, requireAuth, type AppEnvVariables } from './middleware.ts';
+
+const addCartItemSchema = z.object({
+  dishId: z.string().min(1),
+  quantity: z.number().int().min(0).max(99),
+  excludeAllergens: z.array(z.string().trim().min(1)).optional(),
+  replaceCart: z.boolean().optional(),
+});
+
+const placeOrderSchema = z.object({
+  confirmationId: z.string().min(1),
+  confirmAmountPaise: z.number().int().positive().optional(),
+});
+
+export function createCommerceRoutes(deps: {
+  authStore: AuthStore;
+  domain: TwiggyDomainService;
+  clock?: () => Date;
+}) {
+  const app = new Hono<{ Variables: AppEnvVariables }>();
+  const authMiddleware = requireAuth(deps.authStore, deps.clock);
+
+  app.get('/api/restaurants', authMiddleware, async (c) => {
+    const { userId } = c.get('auth');
+    const q = c.req.query();
+    const excludeAllergens = q.exclude_allergens
+      ? q.exclude_allergens.split(',').map((s) => s.trim()).filter(Boolean)
+      : undefined;
+
+    const maxPricePaise = q.max_price_paise
+      ? Number(q.max_price_paise)
+      : q.max_price
+        ? Math.round(Number(q.max_price) * 100)
+        : undefined;
+
+    try {
+      const results = await deps.domain.searchRestaurants(userId, {
+        query: q.query || undefined,
+        cuisine: q.cuisine || undefined,
+        veg: q.veg === 'true' ? true : undefined,
+        maxPricePaise: Number.isFinite(maxPricePaise) ? maxPricePaise : undefined,
+        minRating: q.min_rating ? Number(q.min_rating) : undefined,
+        maxEtaMin: q.max_eta_min ? Number(q.max_eta_min) : undefined,
+        spice: q.spice ? Number(q.spice) : undefined,
+        excludeAllergens,
+        limit: q.limit ? Number(q.limit) : undefined,
+      });
+      return c.json({ restaurants: results });
+    } catch (err) {
+      return handleRouteError(c, err);
+    }
+  });
+
+  app.get('/api/restaurants/:id/menu', authMiddleware, async (c) => {
+    const { userId } = c.get('auth');
+    try {
+      const menu = await deps.domain.getMenu(userId, c.req.param('id'));
+      return c.json(menu);
+    } catch (err) {
+      return handleRouteError(c, err);
+    }
+  });
+
+  app.get('/api/cart', authMiddleware, async (c) => {
+    const { userId } = c.get('auth');
+    try {
+      const cart = await deps.domain.viewCart(userId);
+      return c.json({ cart });
+    } catch (err) {
+      return handleRouteError(c, err);
+    }
+  });
+
+  app.post('/api/cart/items', authMiddleware, async (c) => {
+    const { userId } = c.get('auth');
+    const body = await c.req.json().catch(() => null);
+    const parsed = addCartItemSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json(
+        { error: { code: 'VALIDATION_ERROR', message: 'Invalid cart item payload', details: parsed.error.flatten() } },
+        400,
+      );
+    }
+
+    try {
+      const cart = await deps.domain.addToCart(userId, parsed.data);
+      return c.json({ cart });
+    } catch (err) {
+      return handleRouteError(c, err);
+    }
+  });
+
+  app.post('/api/orders/preview', authMiddleware, async (c) => {
+    const { userId } = c.get('auth');
+    try {
+      const preview = await deps.domain.previewOrder(userId);
+      return c.json({ preview });
+    } catch (err) {
+      return handleRouteError(c, err);
+    }
+  });
+
+  app.post('/api/orders', authMiddleware, async (c) => {
+    const { userId } = c.get('auth');
+    const body = await c.req.json().catch(() => null);
+    const parsed = placeOrderSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json(
+        { error: { code: 'VALIDATION_ERROR', message: 'Invalid order placement payload', details: parsed.error.flatten() } },
+        400,
+      );
+    }
+
+    try {
+      const placed = await deps.domain.placeOrder(userId, parsed.data);
+      const tracked = await deps.domain.trackOrder(userId, placed.id);
+      return c.json({ order: { ...placed, ...tracked } }, 201);
+    } catch (err) {
+      return handleRouteError(c, err);
+    }
+  });
+
+  app.get('/api/orders', authMiddleware, async (c) => {
+    const { userId } = c.get('auth');
+    const orders = await deps.authStore.listUserOrders(userId);
+    const tracked = await Promise.all(orders.map((o) => deps.domain.trackOrder(userId, o.id)));
+    return c.json({ orders: tracked });
+  });
+
+  app.get('/api/orders/:id', authMiddleware, async (c) => {
+    const { userId } = c.get('auth');
+    try {
+      const order = await deps.domain.trackOrder(userId, c.req.param('id'));
+      return c.json({ order });
+    } catch (err) {
+      return handleRouteError(c, err);
+    }
+  });
+
+  app.post('/api/orders/:id/cancel', authMiddleware, async (c) => {
+    const { userId } = c.get('auth');
+    try {
+      const order = await deps.domain.cancelOrder(userId, c.req.param('id'));
+      return c.json({ order });
+    } catch (err) {
+      return handleRouteError(c, err);
+    }
+  });
+
+  return app;
+}

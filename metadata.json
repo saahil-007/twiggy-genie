@@ -1,0 +1,6 @@
+{
+  "name": "Twiggy Genie",
+  "description": "Food-ordering backend, MCP server, and safe web ordering agent.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

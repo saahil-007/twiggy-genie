@@ -1,0 +1,283 @@
+import crypto from 'node:crypto';
+import { Hono } from 'hono';
+import { z } from 'zod';
+import { DIETS } from '../db/schema.ts';
+import {
+  EVAL_USER_TTL_MS,
+  EmailConflictError,
+  SESSION_TTL_MS,
+  generateOpaqueToken,
+  hashPassword,
+  hashToken,
+  verifyPassword,
+  type AuthStore,
+} from '../domain/auth.ts';
+import { CITY_CENTERS } from '../domain/eta.ts';
+import { requireAuth, type AppEnvVariables } from './middleware.ts';
+import { SlidingWindowRateLimiter } from './rate-limit.ts';
+
+const CITY_NAMES = ['Bengaluru', 'Mumbai', 'Delhi', 'Hyderabad', 'Pune', 'Chennai'] as const;
+const CitySchema = z.enum(CITY_NAMES);
+const DietSchema = z.enum(DIETS);
+
+const signupSchema = z.object({
+  email: z.string().email().max(254),
+  password: z.string().min(8).max(128),
+  name: z.string().trim().min(1).max(80),
+  phone: z.string().trim().max(20).optional().default(''),
+  addressText: z.string().trim().min(3).max(200),
+  city: CitySchema,
+  lat: z.number().min(-90).max(90).optional(),
+  lng: z.number().min(-180).max(180).optional(),
+  diet: DietSchema.default('veg'),
+  allergens: z.array(z.string().trim().min(1).max(40)).max(20).default([]),
+  budgetPaise: z.number().int().positive().nullable().optional().default(null),
+});
+
+const loginSchema = z.object({
+  email: z.string().email(),
+  password: z.string().min(1),
+});
+
+const profilePatchSchema = z.object({
+  name: z.string().trim().min(1).max(80).optional(),
+  phone: z.string().trim().max(20).optional(),
+  addressText: z.string().trim().min(3).max(200).optional(),
+  city: CitySchema.optional(),
+  lat: z.number().min(-90).max(90).optional(),
+  lng: z.number().min(-180).max(180).optional(),
+  diet: DietSchema.optional(),
+  allergens: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
+  budgetPaise: z.number().int().positive().nullable().optional(),
+});
+
+const createTokenSchema = z.object({
+  label: z.string().trim().min(1).max(60).default('default'),
+});
+
+const evalTokenSchema = z.object({
+  diet: DietSchema,
+  allergens: z.array(z.string().trim().min(1).max(40)).max(20).default([]),
+  city: CitySchema,
+  budget: z.number().int().positive().optional(),
+});
+
+export function createAuthRoutes(deps: {
+  authStore: AuthStore;
+  evalRateLimiter?: SlidingWindowRateLimiter;
+  clock?: () => Date;
+}) {
+  const app = new Hono<{ Variables: AppEnvVariables }>();
+  const clock = deps.clock ?? (() => new Date());
+  const evalLimiter =
+    deps.evalRateLimiter ??
+    new SlidingWindowRateLimiter({ windowMs: 60_000, maxRequests: 60 });
+
+  app.post('/api/auth/signup', async (c) => {
+    const body = await c.req.json().catch(() => null);
+    const parsed = signupSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json(
+        { error: { code: 'VALIDATION_ERROR', message: 'Invalid signup payload', details: parsed.error.flatten() } },
+        400,
+      );
+    }
+
+    const input = parsed.data;
+    const center = CITY_CENTERS[input.city];
+    const passwordHash = await hashPassword(input.password);
+
+    try {
+      const user = await deps.authStore.createUser({
+        email: input.email,
+        passwordHash,
+        name: input.name,
+        phone: input.phone,
+        addressText: input.addressText,
+        city: input.city,
+        lat: input.lat ?? center.lat,
+        lng: input.lng ?? center.lng,
+        diet: input.diet,
+        allergens: input.allergens,
+        budgetPaise: input.budgetPaise,
+        isEval: false,
+      });
+
+      const rawToken = generateOpaqueToken('tgs');
+      const now = clock();
+      await deps.authStore.createSession(
+        user.id,
+        hashToken(rawToken),
+        new Date(now.getTime() + SESSION_TTL_MS),
+      );
+
+      return c.json({ token: rawToken, user }, 201);
+    } catch (err) {
+      if (err instanceof EmailConflictError) {
+        return c.json(
+          { error: { code: 'EMAIL_CONFLICT', message: 'An account with this email already exists' } },
+          409,
+        );
+      }
+      throw err;
+    }
+  });
+
+  app.post('/api/auth/login', async (c) => {
+    const body = await c.req.json().catch(() => null);
+    const parsed = loginSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json(
+        { error: { code: 'VALIDATION_ERROR', message: 'Invalid login payload' } },
+        400,
+      );
+    }
+
+    const record = await deps.authStore.findUserWithPasswordByEmail(parsed.data.email);
+    if (!record || !(await verifyPassword(record.passwordHash, parsed.data.password))) {
+      return c.json(
+        { error: { code: 'INVALID_CREDENTIALS', message: 'Invalid email or password' } },
+        401,
+      );
+    }
+
+    const rawToken = generateOpaqueToken('tgs');
+    const now = clock();
+    await deps.authStore.createSession(
+      record.user.id,
+      hashToken(rawToken),
+      new Date(now.getTime() + SESSION_TTL_MS),
+    );
+
+    return c.json({ token: rawToken, user: record.user }, 200);
+  });
+
+  app.post('/api/auth/logout', requireAuth(deps.authStore, clock), async (c) => {
+    const rawToken = c.get('rawToken');
+    await deps.authStore.revokeSessionByTokenHash(hashToken(rawToken), clock());
+    return c.json({ ok: true });
+  });
+
+  app.get('/api/profile', requireAuth(deps.authStore, clock), async (c) => {
+    const { userId } = c.get('auth');
+    const user = await deps.authStore.getUserById(userId);
+    if (!user) {
+      return c.json({ error: { code: 'NOT_FOUND', message: 'User not found' } }, 404);
+    }
+    return c.json({ user });
+  });
+
+  app.patch('/api/profile', requireAuth(deps.authStore, clock), async (c) => {
+    const { userId } = c.get('auth');
+    const body = await c.req.json().catch(() => null);
+    const parsed = profilePatchSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json(
+        { error: { code: 'VALIDATION_ERROR', message: 'Invalid profile update', details: parsed.error.flatten() } },
+        400,
+      );
+    }
+
+    const patch = { ...parsed.data };
+    if (patch.city && (patch.lat === undefined || patch.lng === undefined)) {
+      const center = CITY_CENTERS[patch.city];
+      patch.lat = patch.lat ?? center.lat;
+      patch.lng = patch.lng ?? center.lng;
+    }
+
+    const updated = await deps.authStore.updateProfile(userId, patch);
+    if (!updated) {
+      return c.json({ error: { code: 'NOT_FOUND', message: 'User not found' } }, 404);
+    }
+    return c.json({ user: updated });
+  });
+
+  app.get('/api/tokens', requireAuth(deps.authStore, clock), async (c) => {
+    const { userId } = c.get('auth');
+    const tokens = await deps.authStore.listMcpTokens(userId);
+    return c.json({ tokens });
+  });
+
+  app.post('/api/tokens', requireAuth(deps.authStore, clock), async (c) => {
+    const { userId } = c.get('auth');
+    const body = await c.req.json().catch(() => ({}));
+    const parsed = createTokenSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json(
+        { error: { code: 'VALIDATION_ERROR', message: 'Invalid token request' } },
+        400,
+      );
+    }
+
+    const rawToken = generateOpaqueToken('tg_mcp');
+    const summary = await deps.authStore.createMcpToken(
+      userId,
+      parsed.data.label,
+      hashToken(rawToken),
+    );
+    return c.json({ ...summary, token: rawToken }, 201);
+  });
+
+  app.delete('/api/tokens/:id', requireAuth(deps.authStore, clock), async (c) => {
+    const { userId } = c.get('auth');
+    const tokenId = c.req.param('id');
+    const revoked = await deps.authStore.revokeMcpToken(userId, tokenId, clock());
+    if (!revoked) {
+      return c.json({ error: { code: 'NOT_FOUND', message: 'Token not found' } }, 404);
+    }
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/eval/token', async (c) => {
+    const forwarded = c.req.header('x-forwarded-for')?.split(',')[0]?.trim();
+    const clientKey = forwarded || c.req.header('x-real-ip') || 'local';
+    const rl = evalLimiter.check(clientKey, clock().getTime());
+    if (!rl.allowed) {
+      c.header('Retry-After', String(rl.retryAfterSec));
+      return c.json(
+        { error: { code: 'RATE_LIMITED', message: 'Too many eval token requests', retryAfterSec: rl.retryAfterSec } },
+        429,
+      );
+    }
+
+    const body = await c.req.json().catch(() => null);
+    const parsed = evalTokenSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json(
+        { error: { code: 'VALIDATION_ERROR', message: 'Invalid eval token payload', details: parsed.error.flatten() } },
+        400,
+      );
+    }
+
+    const now = clock();
+    await deps.authStore.purgeExpiredEvalUsers(new Date(now.getTime() - EVAL_USER_TTL_MS));
+
+    const { diet, allergens, city, budget } = parsed.data;
+    const center = CITY_CENTERS[city];
+    const evalId = crypto.randomUUID();
+    const passwordHash = await hashPassword(crypto.randomBytes(24).toString('hex'));
+
+    const user = await deps.authStore.createUser({
+      email: `eval-${evalId}@eval.twiggy.local`,
+      passwordHash,
+      name: `Eval ${city}`,
+      phone: '',
+      addressText: center.label,
+      city,
+      lat: center.lat,
+      lng: center.lng,
+      diet,
+      allergens,
+      budgetPaise: budget !== undefined ? budget * 100 : null,
+      isEval: true,
+      createdAt: now,
+    });
+
+    const rawToken = generateOpaqueToken('tg_eval');
+    await deps.authStore.createMcpToken(user.id, `eval-${city}`, hashToken(rawToken));
+
+    return c.json({ token: rawToken }, 201);
+  });
+
+  return app;
+}

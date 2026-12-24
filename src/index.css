@@ -1,0 +1,146 @@
+@import "tailwindcss";
+
+:root {
+  --steel: #d9dddc;
+  --steel-line: #b6bcba;
+  --paper: #fcfcf7;
+  --paper-rule: #e3e2d8;
+  --ink: #1b1d1c;
+  --ink-muted: #4b504d;
+  --chilli: #c22f1f;
+  --leaf: #2f6b3a;
+  --haldi: #f4b400;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--steel);
+    color: var(--ink);
+    font-family: "Instrument Sans", "Noto Sans Devanagari", system-ui, sans-serif;
+    font-size: 16px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-display {
+    font-family: "Bricolage Grotesque", "Noto Sans Devanagari", system-ui, sans-serif;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+  }
+
+  .font-mono-pass {
+    font-family: "Spline Sans Mono", ui-monospace, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  *:focus-visible {
+    outline: 3px solid var(--ink);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 5px var(--haldi);
+  }
+}
+
+/* Ticket serrated bottom perforation */
+.ticket-sawtooth {
+  background-image: linear-gradient(135deg, var(--paper) 50%, transparent 50%),
+    linear-gradient(225deg, var(--paper) 50%, transparent 50%);
+  background-position: 0 0;
+  background-size: 12px 10px;
+  background-repeat: repeat-x;
+  height: 10px;
+  width: 100%;
+}
+
+.ticket-perforation {
+  border-top: 2px dashed var(--steel-line);
+}
+
+@keyframes chitSlide {
+  from {
+    opacity: 0;
+    transform: translateX(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes ticketPrint {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes stampPress {
+  0% {
+    opacity: 0;
+    transform: rotate(-4deg) scale(1.12);
+  }
+  100% {
+    opacity: 1;
+    transform: rotate(-2deg) scale(1);
+  }
+}
+
+@keyframes stubTear {
+  0% {
+    transform: translateY(0) rotate(0deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-10px) rotate(-1deg);
+    opacity: 0.96;
+  }
+}
+
+@keyframes tiffinSettle {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.anim-chit {
+  animation: chitSlide 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.anim-line {
+  animation: ticketPrint 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.anim-stamp {
+  animation: stampPress 250ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.anim-tear {
+  animation: stubTear 450ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.anim-tiffin {
+  animation: tiffinSettle 300ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .anim-chit,
+  .anim-line,
+  .anim-stamp,
+  .anim-tear,
+  .anim-tiffin {
+    animation: none !important;
+    transition: none !important;
+  }
+}

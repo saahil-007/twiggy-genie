@@ -1,0 +1,228 @@
+import type {
+  CartView,
+  City,
+  Diet,
+  GenieChatResponse,
+  McpTokenSummary,
+  OrderPreview,
+  SafeDishSummary,
+  SafeRestaurantSummary,
+  SearchResultRestaurant,
+  TrackedOrder,
+  UserProfile,
+} from './types.ts';
+
+const TOKEN_STORAGE_KEY = 'twiggy_genie_session_token';
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly nextStep?: string;
+  readonly details?: Record<string, unknown>;
+
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    nextStep?: string,
+    details?: Record<string, unknown>,
+  ) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.nextStep = nextStep;
+    this.details = details;
+  }
+}
+
+export function getStoredToken(): string | null {
+  try {
+    return window.localStorage.getItem(TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredToken(token: string | null): void {
+  try {
+    if (token) {
+      window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
+    } else {
+      window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage unavailability
+  }
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const token = getStoredToken();
+  const headers = new Headers(init.headers);
+  if (token && !headers.has('authorization')) {
+    headers.set('authorization', `Bearer ${token}`);
+  }
+  if (init.body && !headers.has('content-type')) {
+    headers.set('content-type', 'application/json');
+  }
+
+  const res = await fetch(path, { ...init, headers });
+  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+
+  if (!res.ok) {
+    const err = (data.error as Record<string, unknown> | undefined) ?? {};
+    throw new ApiError(
+      res.status,
+      String(err.code ?? 'HTTP_ERROR'),
+      String(err.message ?? `Request failed (${res.status})`),
+      typeof err.next_step === 'string' ? err.next_step : undefined,
+      err.details as Record<string, unknown> | undefined,
+    );
+  }
+
+  return data as T;
+}
+
+export const api = {
+  signup(input: {
+    email: string;
+    password: string;
+    name: string;
+    phone?: string;
+    addressText: string;
+    city: City;
+    diet: Diet;
+    allergens: string[];
+    budgetPaise?: number | null;
+  }) {
+    return request<{ token: string; user: UserProfile }>('/api/auth/signup', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+
+  login(input: { email: string; password: string }) {
+    return request<{ token: string; user: UserProfile }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+
+  logout() {
+    return request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' });
+  },
+
+  getProfile() {
+    return request<{ user: UserProfile }>('/api/profile');
+  },
+
+  updateProfile(patch: Partial<Omit<UserProfile, 'id' | 'email'>>) {
+    return request<{ user: UserProfile }>('/api/profile', {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+  },
+
+  listTokens() {
+    return request<{ tokens: McpTokenSummary[] }>('/api/tokens');
+  },
+
+  createToken(label: string) {
+    return request<McpTokenSummary & { token: string }>('/api/tokens', {
+      method: 'POST',
+      body: JSON.stringify({ label }),
+    });
+  },
+
+  revokeToken(id: string) {
+    return request<{ ok: boolean }>(`/api/tokens/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  searchRestaurants(params: {
+    query?: string;
+    cuisine?: string;
+    veg?: boolean;
+    maxPriceRupees?: number;
+    maxEtaMin?: number;
+    spice?: number;
+    excludeAllergens?: string[];
+    limit?: number;
+  }) {
+    const qs = new URLSearchParams();
+    if (params.query) qs.set('query', params.query);
+    if (params.cuisine) qs.set('cuisine', params.cuisine);
+    if (params.veg) qs.set('veg', 'true');
+    if (params.maxPriceRupees) qs.set('max_price', String(params.maxPriceRupees));
+    if (params.maxEtaMin) qs.set('max_eta_min', String(params.maxEtaMin));
+    if (params.spice !== undefined) qs.set('spice', String(params.spice));
+    if (params.excludeAllergens?.length) qs.set('exclude_allergens', params.excludeAllergens.join(','));
+    if (params.limit) qs.set('limit', String(params.limit));
+    return request<{ restaurants: SearchResultRestaurant[] }>(`/api/restaurants?${qs.toString()}`);
+  },
+
+  getMenu(restaurantId: string) {
+    return request<{ restaurant: SafeRestaurantSummary; dishes: SafeDishSummary[] }>(
+      `/api/restaurants/${encodeURIComponent(restaurantId)}/menu`,
+    );
+  },
+
+  getCart() {
+    return request<{ cart: CartView }>('/api/cart');
+  },
+
+  addToCart(input: {
+    dishId: string;
+    quantity: number;
+    excludeAllergens?: string[];
+    replaceCart?: boolean;
+  }) {
+    return request<{ cart: CartView }>('/api/cart/items', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+
+  previewOrder() {
+    return request<{ preview: OrderPreview }>('/api/orders/preview', { method: 'POST' });
+  },
+
+  placeOrder(input: { confirmationId: string; confirmAmountPaise?: number }) {
+    return request<{ order: TrackedOrder }>('/api/orders', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+
+  listOrders() {
+    return request<{ orders: TrackedOrder[] }>('/api/orders');
+  },
+
+  trackOrder(orderId: string) {
+    return request<{ order: TrackedOrder }>(`/api/orders/${encodeURIComponent(orderId)}`);
+  },
+
+  cancelOrder(orderId: string) {
+    return request<{ order: TrackedOrder }>(`/api/orders/${encodeURIComponent(orderId)}/cancel`, {
+      method: 'POST',
+    });
+  },
+
+  chat(input: {
+    message: string;
+    history?: Array<{ role: 'user' | 'assistant'; text: string }>;
+    pendingConfirmationId?: string | null;
+    awaitingAmountConfirmation?: boolean;
+    sessionAllergens?: string[];
+  }) {
+    return request<GenieChatResponse>('/api/chat', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+};
+
+export function formatRupees(paise: number): string {
+  const rupees = Math.round(paise) / 100;
+  return Number.isInteger(rupees) ? `₹${rupees.toLocaleString('en-IN')}` : `₹${rupees.toFixed(2)}`;
+}

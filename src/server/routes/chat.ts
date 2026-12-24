@@ -1,0 +1,88 @@
+import { Hono } from 'hono';
+import { z } from 'zod';
+import type { GenieService } from '../agent/service.ts';
+import type { AuthStore } from '../domain/auth.ts';
+import { handleRouteError, requireAuth, type AppEnvVariables } from './middleware.ts';
+
+const chatRequestSchema = z.object({
+  message: z.string().trim().min(1).max(1200),
+  history: z
+    .array(
+      z.object({
+        role: z.enum(['user', 'assistant']),
+        text: z.string().max(1500),
+      }),
+    )
+    .max(20)
+    .optional(),
+  pendingConfirmationId: z.string().nullable().optional(),
+  awaitingAmountConfirmation: z.boolean().optional(),
+  sessionAllergens: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
+});
+
+export function createChatRoutes(deps: {
+  authStore: AuthStore;
+  genie: GenieService;
+  clock?: () => Date;
+}) {
+  const app = new Hono<{ Variables: AppEnvVariables }>();
+  const authMiddleware = requireAuth(deps.authStore, deps.clock);
+
+  app.post('/api/chat', authMiddleware, async (c) => {
+    const { userId } = c.get('auth');
+    const rawToken = c.get('rawToken');
+
+    const body = await c.req.json().catch(() => null);
+    const parsed = chatRequestSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json(
+        { error: { code: 'VALIDATION_ERROR', message: 'Invalid chat message', details: parsed.error.flatten() } },
+        400,
+      );
+    }
+
+    const user = await deps.authStore.getUserById(userId);
+    if (!user) {
+      return c.json({ error: { code: 'NOT_FOUND', message: 'User not found' } }, 404);
+    }
+
+    try {
+      const response = await deps.genie.runTurn(user, rawToken, parsed.data);
+
+      // Optional SSE streaming trace mode (G1) when client sets Accept: text/event-stream or ?stream=1
+      const wantsStream =
+        c.req.query('stream') === '1' ||
+        (c.req.header('accept') ?? '').includes('text/event-stream');
+      if (wantsStream) {
+        const encoder = new TextEncoder();
+        const stream = new ReadableStream({
+          start(controller) {
+            const sendEvent = (event: string, data: unknown) => {
+              controller.enqueue(
+                encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`),
+              );
+            };
+            for (const chit of response.chits) {
+              sendEvent('chit', chit);
+            }
+            sendEvent('done', response);
+            controller.close();
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: {
+            'content-type': 'text/event-stream; charset=utf-8',
+            'cache-control': 'no-cache',
+          },
+        });
+      }
+
+      return c.json(response, 200);
+    } catch (err) {
+      return handleRouteError(c, err);
+    }
+  });
+
+  return app;
+}

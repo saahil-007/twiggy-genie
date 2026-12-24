@@ -1,0 +1,848 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, ChevronUp, ReceiptText, X } from 'lucide-react';
+import { api, ApiError, formatRupees, getStoredToken } from '../api.ts';
+import { Composer } from '../components/Composer.tsx';
+import { ConfirmStub } from '../components/ConfirmStub.tsx';
+import { HoldStamp } from '../components/HoldStamp.tsx';
+import { OptionRow } from '../components/OptionRow.tsx';
+import { Rail } from '../components/Rail.tsx';
+import { Ticket } from '../components/Ticket.tsx';
+import { Tiffin } from '../components/Tiffin.tsx';
+import type {
+  BlockedHold,
+  CartView,
+  GenieChatResponse,
+  GenieOption,
+  OrderPreview,
+  SafeDishSummary,
+  SearchResultRestaurant,
+  ToolChit,
+  TrackedOrder,
+  UserProfile,
+} from '../types.ts';
+
+interface ChatPageProps {
+  user: UserProfile | null;
+  onNavigate: (path: string) => void;
+}
+
+interface CounterMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  options?: GenieOption[];
+  blockedHolds?: BlockedHold[];
+}
+
+interface ConflictPrompt {
+  dishId: string;
+  dishName: string;
+  quantity: number;
+}
+
+const EMPTY_PROMPTS = [
+  'Spicy veg under ₹300, no peanuts',
+  'Show open kitchens near me',
+  'Jain dinner under ₹400',
+  'Top dosa or idli open now',
+];
+
+async function sendChatTurn(
+  payload: {
+    message: string;
+    history: Array<{ role: 'user' | 'assistant'; text: string }>;
+    pendingConfirmationId: string | null;
+    awaitingAmountConfirmation: boolean;
+    sessionAllergens: string[];
+  },
+  onChit: (chit: ToolChit) => void,
+): Promise<GenieChatResponse> {
+  const token = getStoredToken();
+  const headers: Record<string, string> = {
+    'content-type': 'application/json',
+    accept: 'text/event-stream',
+  };
+  if (token) {
+    headers.authorization = `Bearer ${token}`;
+  }
+
+  const res = await fetch('/api/chat?stream=1', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+
+  const contentType = res.headers.get('content-type') ?? '';
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => ({}))) as {
+      error?: { code?: string; message?: string; next_step?: string; details?: Record<string, unknown> };
+    };
+    throw new ApiError(
+      res.status,
+      errBody.error?.code ?? 'CHAT_ERROR',
+      errBody.error?.message ?? `Chat failed (${res.status})`,
+      errBody.error?.next_step,
+      errBody.error?.details,
+    );
+  }
+
+  if (contentType.includes('text/event-stream') && res.body) {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let finalResponse: GenieChatResponse | null = null;
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      const frames = buffer.split('\n\n');
+      buffer = frames.pop() ?? '';
+
+      for (const frame of frames) {
+        const lines = frame.split('\n');
+        let eventName = 'message';
+        let dataRaw = '';
+        for (const line of lines) {
+          if (line.startsWith('event:')) {
+            eventName = line.slice(6).trim();
+          } else if (line.startsWith('data:')) {
+            dataRaw += line.slice(5).trim();
+          }
+        }
+        if (!dataRaw) continue;
+        const parsed = JSON.parse(dataRaw) as unknown;
+        if (eventName === 'chit') {
+          onChit(parsed as ToolChit);
+        } else if (eventName === 'done') {
+          finalResponse = parsed as GenieChatResponse;
+        }
+      }
+    }
+
+    if (finalResponse) return finalResponse;
+    throw new Error('Incomplete response stream from Genie');
+  }
+
+  return (await res.json()) as GenieChatResponse;
+}
+
+export function ChatPage({ user, onNavigate }: ChatPageProps) {
+  const initialCart: CartView = useMemo(
+    () => ({
+      restaurantId: null,
+      restaurantName: null,
+      lines: [],
+      totalPaise: 0,
+      constraints: {
+        diet: user?.diet ?? 'veg',
+        allergens: user?.allergens ?? [],
+      },
+    }),
+    [user?.diet, user?.allergens],
+  );
+
+  const [cart, setCart] = useState<CartView>(initialCart);
+  const [preview, setPreview] = useState<OrderPreview | null>(null);
+  const [pendingConfirmationId, setPendingConfirmationId] = useState<string | null>(null);
+  const [awaitingAmountConfirmation, setAwaitingAmountConfirmation] = useState(false);
+  const [placedOrder, setPlacedOrder] = useState<TrackedOrder | null>(null);
+
+  const [messages, setMessages] = useState<CounterMessage[]>([]);
+  const [chits, setChits] = useState<ToolChit[]>([]);
+  const [pendingChitLabel, setPendingChitLabel] = useState<string | null>(null);
+  const [sessionAllergens, setSessionAllergens] = useState<string[]>([]);
+  const [maxPriceRupees, setMaxPriceRupees] = useState<number | null>(null);
+
+  const [busyChat, setBusyChat] = useState(false);
+  const [busyCart, setBusyCart] = useState(false);
+  const [actionError, setActionError] = useState<{ message: string; nextStep?: string } | null>(null);
+  const [holdNotice, setHoldNotice] = useState<BlockedHold | null>(null);
+  const [conflictPrompt, setConflictPrompt] = useState<ConflictPrompt | null>(null);
+
+  const [browseOpen, setBrowseOpen] = useState(false);
+  const [browseQuery, setBrowseQuery] = useState('');
+  const [browseBusy, setBrowseBusy] = useState(false);
+  const [kitchens, setKitchens] = useState<SearchResultRestaurant[]>([]);
+  const [selectedMenu, setSelectedMenu] = useState<{
+    restaurantId: string;
+    restaurantName: string;
+    dishes: SafeDishSummary[];
+  } | null>(null);
+
+  const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
+  const counterEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setCart(initialCart);
+  }, [initialCart]);
+
+  const loadCart = useCallback(async () => {
+    if (!user) return;
+    try {
+      const res = await api.getCart();
+      setCart(res.cart);
+    } catch {
+      // Initial cart fetch error will be surfaced on next interaction
+    }
+  }, [user]);
+
+  useEffect(() => {
+    if (user) {
+      void loadCart();
+    }
+  }, [user, loadCart]);
+
+  // Poll live order status every 5 seconds until terminal status
+  useEffect(() => {
+    if (!placedOrder) return;
+    if (placedOrder.status === 'DELIVERED' || placedOrder.status === 'CANCELLED') return;
+
+    const id = window.setInterval(() => {
+      void api
+        .trackOrder(placedOrder.orderId)
+        .then((res) => setPlacedOrder(res.order))
+        .catch(() => {
+          // Ignore transient poll error
+        });
+    }, 5000);
+
+    return () => window.clearInterval(id);
+  }, [placedOrder]);
+
+  useEffect(() => {
+    counterEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [messages.length, chits.length]);
+
+  if (!user) {
+    return (
+      <main className="mx-auto max-w-md px-4 py-12 text-center">
+        <div className="border border-[var(--steel-line)] bg-[var(--paper)] p-6">
+          <p className="font-mono-pass text-xs text-[var(--ink-muted)]">KITCHEN PASS REQUIRED</p>
+          <h1 className="mt-1 font-display text-2xl text-[var(--ink)]">Open your Kitchen Pass</h1>
+          <p className="mt-2 text-sm text-[var(--ink-muted)]">
+            Sign in or create a pass so the server can enforce your city, diet rule, and allergen exclusions.
+          </p>
+          <div className="mt-5 flex flex-wrap justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => onNavigate('/signup')}
+              className="min-h-[44px] bg-[var(--ink)] px-5 py-2 text-sm font-semibold text-[var(--paper)] cursor-pointer"
+            >
+              Create Kitchen Pass
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('/login')}
+              className="min-h-[44px] border border-[var(--ink)] bg-[var(--paper)] px-5 py-2 text-sm font-semibold text-[var(--ink)] cursor-pointer"
+            >
+              Sign in
+            </button>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  const invalidatePreview = () => {
+    setPreview(null);
+    setPendingConfirmationId(null);
+    setAwaitingAmountConfirmation(false);
+  };
+
+  const handleSend = async (rawText: string) => {
+    const clean = rawText.trim();
+    if (!clean || busyChat) return;
+
+    setActionError(null);
+    setHoldNotice(null);
+    setConflictPrompt(null);
+
+    const userMsg: CounterMessage = {
+      id: `u-${Date.now()}`,
+      role: 'user',
+      text: clean,
+    };
+    const nextHistory = [...messages, userMsg]
+      .slice(-12)
+      .map((m) => ({ role: m.role, text: m.text }));
+
+    setMessages((prev) => [...prev, userMsg]);
+    setBusyChat(true);
+    setPendingChitLabel('checking rail…');
+
+    try {
+      const response = await sendChatTurn(
+        {
+          message: clean,
+          history: nextHistory.slice(0, -1),
+          pendingConfirmationId,
+          awaitingAmountConfirmation,
+          sessionAllergens,
+        },
+        (chit) => {
+          setChits((prev) => (prev.some((c) => c.id === chit.id) ? prev : [...prev, chit]));
+        },
+      );
+
+      if (response.chits.length > 0) {
+        setChits((prev) => {
+          const seen = new Set(prev.map((c) => c.id));
+          const additions = response.chits.filter((c) => !seen.has(c.id));
+          return [...prev, ...additions];
+        });
+      }
+
+      setCart(response.cart);
+      setPreview(response.preview);
+      setPendingConfirmationId(response.pendingConfirmationId);
+      setAwaitingAmountConfirmation(response.awaitingAmountConfirmation);
+      if (response.placedOrder) {
+        setPlacedOrder(response.placedOrder);
+      }
+      if (response.sessionConstraints.excludeAllergens.length > 0) {
+        setSessionAllergens((prev) =>
+          Array.from(new Set([...prev, ...response.sessionConstraints.excludeAllergens])),
+        );
+      }
+      if (response.sessionConstraints.maxPriceRupees !== undefined) {
+        setMaxPriceRupees(response.sessionConstraints.maxPriceRupees);
+      }
+
+      const assistantMsg: CounterMessage = {
+        id: `a-${Date.now()}`,
+        role: 'assistant',
+        text: response.reply,
+        options: response.options,
+        blockedHolds: response.blockedHolds,
+      };
+      setMessages((prev) => [...prev, assistantMsg]);
+    } catch (err) {
+      const message = err instanceof ApiError ? err.message : 'Unable to reach Genie right now.';
+      setActionError({
+        message,
+        nextStep: 'You can still browse open kitchens and build your ticket directly.',
+      });
+    } finally {
+      setPendingChitLabel(null);
+      setBusyChat(false);
+    }
+  };
+
+  const handleAddDish = async (dishId: string, dishName: string, quantity: number, replaceCart = false) => {
+    setBusyCart(true);
+    setActionError(null);
+    setHoldNotice(null);
+    setConflictPrompt(null);
+    try {
+      const res = await api.addToCart({
+        dishId,
+        quantity,
+        excludeAllergens: sessionAllergens,
+        replaceCart,
+      });
+      setCart(res.cart);
+      invalidatePreview();
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'CART_CONFLICT') {
+        setConflictPrompt({ dishId, dishName, quantity });
+      } else if (
+        err instanceof ApiError &&
+        (err.code === 'ALLERGEN_BLOCKED' ||
+          err.code === 'DIET_VIOLATION' ||
+          err.code === 'RESTAURANT_CLOSED')
+      ) {
+        setHoldNotice({
+          dishId,
+          dishName,
+          code: err.code,
+          reason: err.message,
+          nextStep: err.nextStep ?? 'Pick another safe dish from an open kitchen.',
+        });
+      } else {
+        setActionError({
+          message: err instanceof ApiError ? err.message : 'Could not update ticket',
+          nextStep: err instanceof ApiError ? err.nextStep : undefined,
+        });
+      }
+    } finally {
+      setBusyCart(false);
+    }
+  };
+
+  const handleSetQuantity = async (dishId: string, quantity: number) => {
+    setBusyCart(true);
+    setActionError(null);
+    setHoldNotice(null);
+    try {
+      const res = await api.addToCart({
+        dishId,
+        quantity,
+        excludeAllergens: sessionAllergens,
+      });
+      setCart(res.cart);
+      invalidatePreview();
+    } catch (err) {
+      setActionError({
+        message: err instanceof ApiError ? err.message : 'Failed to update quantity',
+        nextStep: err instanceof ApiError ? err.nextStep : undefined,
+      });
+    } finally {
+      setBusyCart(false);
+    }
+  };
+
+  const handlePreview = async () => {
+    setBusyCart(true);
+    setActionError(null);
+    setHoldNotice(null);
+    try {
+      const res = await api.previewOrder();
+      setPreview(res.preview);
+      setPendingConfirmationId(res.preview.confirmationId);
+      setAwaitingAmountConfirmation(res.preview.requiresAmountConfirmation);
+    } catch (err) {
+      if (err instanceof ApiError && (err.code === 'ALLERGEN_BLOCKED' || err.code === 'DIET_VIOLATION' || err.code === 'RESTAURANT_CLOSED')) {
+        setHoldNotice({
+          code: err.code,
+          reason: err.message,
+          nextStep: err.nextStep ?? 'Update your ticket and preview again.',
+        });
+      } else {
+        setActionError({
+          message: err instanceof ApiError ? err.message : 'Could not generate order preview',
+          nextStep: err instanceof ApiError ? err.nextStep : undefined,
+        });
+      }
+    } finally {
+      setBusyCart(false);
+    }
+  };
+
+  const handleConfirmOrder = async (confirmAmountPaise?: number) => {
+    if (!preview) return;
+    setBusyCart(true);
+    setActionError(null);
+    try {
+      const res = await api.placeOrder({
+        confirmationId: preview.confirmationId,
+        confirmAmountPaise,
+      });
+      setPlacedOrder(res.order);
+      invalidatePreview();
+      const updatedCart = await api.getCart();
+      setCart(updatedCart.cart);
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'CONFIRMATION_EXPIRED') {
+        invalidatePreview();
+      }
+      setActionError({
+        message: err instanceof ApiError ? err.message : 'Unable to place order',
+        nextStep: err instanceof ApiError ? err.nextStep : undefined,
+      });
+    } finally {
+      setBusyCart(false);
+    }
+  };
+
+  const handleCancelPlacedOrder = async (orderId: string) => {
+    setBusyCart(true);
+    setActionError(null);
+    try {
+      const res = await api.cancelOrder(orderId);
+      setPlacedOrder(res.order);
+    } catch (err) {
+      setActionError({
+        message: err instanceof ApiError ? err.message : 'Unable to cancel order',
+        nextStep: err instanceof ApiError ? err.nextStep : undefined,
+      });
+    } finally {
+      setBusyCart(false);
+    }
+  };
+
+  const handleRefreshPlacedOrder = async (orderId: string) => {
+    try {
+      const res = await api.trackOrder(orderId);
+      setPlacedOrder(res.order);
+    } catch (err) {
+      setActionError({
+        message: err instanceof ApiError ? err.message : 'Unable to refresh order',
+      });
+    }
+  };
+
+  const handleBrowseSearch = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    setBrowseBusy(true);
+    setActionError(null);
+    try {
+      const res = await api.searchRestaurants({
+        query: browseQuery.trim() || undefined,
+        excludeAllergens: sessionAllergens,
+        limit: 8,
+      });
+      setKitchens(res.restaurants);
+      setSelectedMenu(null);
+    } catch (err) {
+      setActionError({
+        message: err instanceof ApiError ? err.message : 'Unable to load open kitchens',
+      });
+    } finally {
+      setBrowseBusy(false);
+    }
+  };
+
+  const handleOpenKitchenMenu = async (restaurantId: string, restaurantName: string) => {
+    setBrowseBusy(true);
+    setActionError(null);
+    try {
+      const res = await api.getMenu(restaurantId);
+      setSelectedMenu({
+        restaurantId,
+        restaurantName: res.restaurant.name || restaurantName,
+        dishes: res.dishes,
+      });
+    } catch (err) {
+      setActionError({
+        message: err instanceof ApiError ? err.message : 'Unable to open kitchen menu',
+      });
+    } finally {
+      setBrowseBusy(false);
+    }
+  };
+
+  const toggleBrowse = () => {
+    const next = !browseOpen;
+    setBrowseOpen(next);
+    if (next && kitchens.length === 0) {
+      void handleBrowseSearch();
+    }
+  };
+
+  const passRailContent = (
+    <div>
+      <Ticket
+        cart={cart}
+        maxPriceRupees={maxPriceRupees}
+        busy={busyCart}
+        hasActivePreview={Boolean(preview)}
+        onSetQuantity={(dishId, qty) => void handleSetQuantity(dishId, qty)}
+        onPreview={() => void handlePreview()}
+      />
+
+      {preview && (
+        <ConfirmStub
+          preview={preview}
+          busy={busyCart}
+          onConfirm={handleConfirmOrder}
+          onRefreshPreview={() => void handlePreview()}
+        />
+      )}
+
+      {placedOrder && (
+        <Tiffin
+          order={placedOrder}
+          busy={busyCart}
+          onCancel={(id) => void handleCancelPlacedOrder(id)}
+          onRefresh={(id) => void handleRefreshPlacedOrder(id)}
+        />
+      )}
+    </div>
+  );
+
+  const itemCount = cart.lines.reduce((sum, l) => sum + l.quantity, 0);
+
+  return (
+    <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 pb-20 lg:pb-10">
+      <div className="mb-4 flex flex-wrap items-baseline justify-between gap-3 border-b border-[var(--steel-line)] pb-3">
+        <div>
+          <p className="font-mono-pass text-xs text-[var(--ink-muted)]">
+            {user.city.toUpperCase()} · {user.diet.toUpperCase()}
+            {user.allergens.length > 0 ? ` · NO ${user.allergens.join(', ').toUpperCase()}` : ''}
+          </p>
+          <h1 className="font-display text-2xl text-[var(--ink)]">Kitchen Counter</h1>
+        </div>
+
+        <button
+          type="button"
+          onClick={toggleBrowse}
+          aria-expanded={browseOpen}
+          className="min-h-[40px] border border-[var(--ink)] bg-[var(--paper)] px-4 py-1.5 text-xs font-semibold text-[var(--ink)] hover:bg-[var(--steel)] cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+        >
+          <span>Browse open kitchens</span>
+          {browseOpen ? (
+            <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+          ) : (
+            <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+          )}
+        </button>
+      </div>
+
+      <div className="grid gap-8 lg:grid-cols-12 items-start">
+        {/* Left: Counter */}
+        <section aria-label="Ordering counter" className="lg:col-span-7 min-w-0">
+          {browseOpen && (
+            <div className="mb-6 border border-[var(--steel-line)] bg-[var(--paper)] p-4">
+              <form onSubmit={(e) => void handleBrowseSearch(e)} className="flex gap-2">
+                <label htmlFor="browse-kitchen-q" className="sr-only">
+                  Search open kitchens or dishes
+                </label>
+                <input
+                  id="browse-kitchen-q"
+                  type="text"
+                  value={browseQuery}
+                  onChange={(e) => setBrowseQuery(e.target.value)}
+                  placeholder={`Search dishes or cuisines in ${user.city}`}
+                  className="flex-1 min-h-[40px] border border-[var(--steel-line)] bg-[var(--paper)] px-3 py-1.5 text-sm"
+                />
+                <button
+                  type="submit"
+                  disabled={browseBusy}
+                  className="min-h-[40px] bg-[var(--ink)] px-4 py-1.5 text-xs font-semibold text-[var(--paper)] cursor-pointer whitespace-nowrap"
+                >
+                  {browseBusy ? 'Loading…' : 'Search'}
+                </button>
+              </form>
+
+              {selectedMenu ? (
+                <div className="mt-4">
+                  <div className="flex items-center justify-between border-b border-[var(--paper-rule)] pb-2">
+                    <h2 className="font-display text-base text-[var(--ink)]">
+                      {selectedMenu.restaurantName}
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedMenu(null)}
+                      className="min-h-[36px] border border-[var(--steel-line)] px-3 py-1 text-xs font-semibold cursor-pointer"
+                    >
+                      All kitchens
+                    </button>
+                  </div>
+                  <ul className="mt-2 divide-y divide-[var(--paper-rule)] max-h-80 overflow-y-auto">
+                    {selectedMenu.dishes.map((dish) => (
+                      <li key={dish.id} className="flex items-center justify-between gap-3 py-2.5 text-xs">
+                        <div className="min-w-0 flex-1">
+                          <p className="font-semibold text-[var(--ink)] truncate">{dish.name}</p>
+                          <p className="font-mono-pass text-[var(--ink-muted)]">
+                            {formatRupees(dish.pricePaise)} · {dish.prepMinutes} min ·{' '}
+                            {dish.jainFriendly ? 'Jain' : dish.vegType}
+                            {dish.allergens.length > 0 ? ` · contains ${dish.allergens.join(', ')}` : ''}
+                          </p>
+                          {!dish.allowed && dish.blockedReason && (
+                            <p className="mt-0.5 font-mono-pass text-[var(--chilli)]">
+                              HELD: {dish.blockedReason}
+                            </p>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          disabled={busyCart}
+                          onClick={() => void handleAddDish(dish.id, dish.name, 1)}
+                          className={`min-h-[36px] px-3 py-1 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
+                            dish.allowed
+                              ? 'bg-[var(--ink)] text-[var(--paper)]'
+                              : 'border border-[var(--chilli)] text-[var(--chilli)] bg-[var(--paper)]'
+                          }`}
+                        >
+                          {dish.allowed ? 'Add' : 'Try add'}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : (
+                <ul className="mt-3 divide-y divide-[var(--paper-rule)]">
+                  {kitchens.map((entry) => (
+                    <li key={entry.restaurant.id} className="flex items-center justify-between gap-3 py-2.5 text-xs">
+                      <div className="min-w-0">
+                        <p className="font-semibold text-[var(--ink)] truncate">{entry.restaurant.name}</p>
+                        <p className="font-mono-pass text-[var(--ink-muted)]">
+                          {entry.restaurant.cuisine} · {entry.restaurant.etaMinutes} min · {entry.dishes.length} safe match
+                          {entry.dishes.length === 1 ? '' : 'es'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleOpenKitchenMenu(entry.restaurant.id, entry.restaurant.name)}
+                        className="min-h-[36px] border border-[var(--ink)] px-3 py-1 font-semibold text-[var(--ink)] hover:bg-[var(--steel)] cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        Menu
+                      </button>
+                    </li>
+                  ))}
+                  {!browseBusy && kitchens.length === 0 && (
+                    <li className="py-3 text-xs text-[var(--ink-muted)]">
+                      No open kitchens matched right now.
+                    </li>
+                  )}
+                </ul>
+              )}
+            </div>
+          )}
+
+          <Rail chits={chits} pendingLabel={pendingChitLabel} />
+
+          {messages.length === 0 ? (
+            <div className="border border-[var(--steel-line)] bg-[var(--paper)] p-5">
+              <p className="font-mono-pass text-xs text-[var(--ink-muted)]">READY AT THE PASS</p>
+              <p className="mt-1 text-base font-semibold text-[var(--ink)]">
+                Ask for what you feel like eating, or pick an example below.
+              </p>
+              <div className="mt-4 grid gap-2 sm:grid-cols-2">
+                {EMPTY_PROMPTS.map((prompt) => (
+                  <button
+                    key={prompt}
+                    type="button"
+                    disabled={busyChat}
+                    onClick={() => void handleSend(prompt)}
+                    className="min-h-[44px] border border-[var(--steel-line)] bg-[var(--paper)] px-3 py-2 text-left text-xs font-semibold text-[var(--ink)] hover:border-[var(--ink)] hover:bg-[var(--steel)] cursor-pointer"
+                  >
+                    {prompt}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-5">
+              {messages.map((msg, idx) =>
+                msg.role === 'user' ? (
+                  <div key={msg.id} className="text-right">
+                    <p className="inline-block max-w-xl text-base font-semibold text-[var(--ink)]">
+                      {msg.text}
+                    </p>
+                  </div>
+                ) : (
+                  <div
+                    key={msg.id}
+                    className={idx < messages.length - 1 ? 'border-b border-[var(--steel-line)] pb-4' : 'pb-2'}
+                  >
+                    <p className="whitespace-pre-line text-sm text-[var(--ink)]">{msg.text}</p>
+
+                    {msg.blockedHolds?.map((hold, idx) => (
+                      <HoldStamp key={`${msg.id}-h-${idx}`} hold={hold} />
+                    ))}
+
+                    {msg.options && msg.options.length > 0 && (
+                      <div className="mt-2">
+                        {msg.options.map((opt) => (
+                          <OptionRow
+                            key={`${msg.id}-opt-${opt.dishId}-${opt.index}`}
+                            option={opt}
+                            disabled={busyCart}
+                            onAdd={(o) => void handleAddDish(o.dishId, o.dishName, 1)}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ),
+              )}
+            </div>
+          )}
+
+          {holdNotice && <HoldStamp hold={holdNotice} />}
+
+          {conflictPrompt && (
+            <div
+              role="status"
+              className="my-3 border-2 border-[var(--haldi)] bg-[var(--paper)] p-4 text-xs"
+            >
+              <p className="font-semibold text-[var(--ink)]">
+                Your ticket already has items from {cart.restaurantName ?? 'another kitchen'}. Replace it with{' '}
+                {conflictPrompt.dishName}?
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={busyCart}
+                  onClick={() =>
+                    void handleAddDish(
+                      conflictPrompt.dishId,
+                      conflictPrompt.dishName,
+                      conflictPrompt.quantity,
+                      true,
+                    )
+                  }
+                  className="min-h-[40px] bg-[var(--ink)] px-4 py-1.5 font-semibold text-[var(--paper)] cursor-pointer"
+                >
+                  Replace ticket and add
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConflictPrompt(null)}
+                  className="min-h-[40px] border border-[var(--ink)] bg-[var(--paper)] px-4 py-1.5 font-semibold text-[var(--ink)] cursor-pointer"
+                >
+                  Keep current ticket
+                </button>
+              </div>
+            </div>
+          )}
+
+          {actionError && (
+            <div
+              role="alert"
+              className="my-3 border border-[var(--chilli)] bg-[var(--paper)] p-3 text-xs text-[var(--chilli)]"
+            >
+              <p className="font-semibold">{actionError.message}</p>
+              {actionError.nextStep && (
+                <p className="mt-0.5 text-[var(--ink-muted)]">{actionError.nextStep}</p>
+              )}
+            </div>
+          )}
+
+          <Composer onSend={(text) => void handleSend(text)} disabled={busyChat} />
+          <div ref={counterEndRef} />
+        </section>
+
+        {/* Right: Desktop Hanging Ticket Rail */}
+        <aside className="hidden lg:block lg:col-span-5 lg:sticky lg:top-20">
+          {passRailContent}
+        </aside>
+      </div>
+
+      {/* Mobile compact sticky ticket toggle (< 15% of 844px mobile viewport combined with NavBar) */}
+      <div className="lg:hidden fixed bottom-0 left-0 right-0 z-20 border-t border-[var(--ink)] bg-[var(--paper)] px-4 py-2">
+        <div className="flex items-center justify-between gap-3">
+          <div className="font-mono-pass text-xs">
+            <span className="font-semibold text-[var(--ink)]">
+              {placedOrder
+                ? `${placedOrder.orderId} · ${placedOrder.status}`
+                : `${itemCount} item${itemCount === 1 ? '' : 's'} · ${formatRupees(cart.totalPaise)}`}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setMobileSheetOpen((v) => !v)}
+            aria-expanded={mobileSheetOpen}
+            className="min-h-[36px] bg-[var(--ink)] px-3.5 py-1.5 text-xs font-semibold text-[var(--paper)] flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <ReceiptText className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{mobileSheetOpen ? 'Hide ticket' : 'View ticket'}</span>
+          </button>
+        </div>
+      </div>
+
+      {mobileSheetOpen && (
+        <div
+          role="dialog"
+          aria-label="Order ticket drawer"
+          className="lg:hidden fixed inset-x-0 bottom-[53px] top-16 z-20 overflow-y-auto bg-[var(--steel)] p-4 border-t border-[var(--ink)]"
+        >
+          <div className="mb-2 flex justify-end">
+            <button
+              type="button"
+              onClick={() => setMobileSheetOpen(false)}
+              aria-label="Close ticket drawer"
+              className="min-h-[40px] min-w-[40px] border border-[var(--ink)] bg-[var(--paper)] flex items-center justify-center cursor-pointer"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+          {passRailContent}
+        </div>
+      )}
+    </main>
+  );
+}
