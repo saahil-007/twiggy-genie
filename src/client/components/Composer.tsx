@@ -91,7 +91,7 @@ export function Composer({
           onChange={(e) => setText(e.target.value)}
           disabled={disabled}
           placeholder={placeholder}
-          className="flex-1 min-h-[44px] border border-[var(--ink)] bg-[var(--paper)] px-3.5 py-2 text-sm text-[var(--ink)] placeholder:text-[var(--ink-muted)]"
+          className="flex-1 min-w-0 min-h-[44px] border border-[var(--ink)] bg-[var(--paper)] px-3.5 py-2 text-sm text-[var(--ink)] placeholder:text-[var(--ink-muted)]"
         />
 
         {speechSupported && (

@@ -18,5 +18,11 @@
 - [x] Enforced Bearer token resolution and owner scoping on `/mcp`, with immediate rejection (`401`) on invalid/revoked tokens.
 - [x] Verified `45/45` Vitest tests (`4/4` new MCP tests in `tests/phase3/mcp.test.ts` covering modern `2026-07-28` and legacy `2025-11-25` clients), `tsc --noEmit`, `vite build`, and live `http://localhost:3000/mcp` flow against Neon Postgres.
 
-## Phase 4: Genie Agent & Web UI (Awaiting Approval)
-- Pending user approval to start Phase 4.
+## Phase 4: Genie Agent & Web UI
+- [x] Implemented multi-provider Genie agent (`gemini-3.5-flash-lite` -> `gemini-3-flash-preview` -> Groq -> OpenRouter -> Ollama) with `maxRetries: 0`, 15s per-provider timeout, server-enforced constraint extraction, plain-confirmation gate, and zero `place_order` tool exposure.
+- [x] Built Kitchen Pass UI (`/`, `/signup`, `/login`, `/profile`, `/chat`, `/orders`, `/connect`) with SSE streaming, hanging Ticket rail, ConfirmStub, live 5-tier Tiffin tracker, MCP token issuance/revocation, and responsive mobile ticket drawer.
+- [x] Verified `50/50` Vitest tests, `tsc --noEmit`, `vite build`, desktop & mobile Playwright checks (0 console errors), and live Gemini + MCP + Neon Postgres order flow.
+
+## Phase 5: Evaluation Harness (Awaiting Approval)
+- Pending user approval to start Phase 5 (`npm run eval` across all 40 intents).
+
