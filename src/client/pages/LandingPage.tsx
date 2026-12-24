@@ -38,10 +38,7 @@ export function LandingPage({ user, onNavigate }: LandingPageProps) {
     <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-12">
       <div className="grid gap-8 lg:grid-cols-12 items-start">
         <div className="lg:col-span-7">
-          <p className="font-mono-pass text-xs text-[var(--ink-muted)]">
-            SAMPLE PASS · SIX INDIAN CITIES · MCP /mcp
-          </p>
-          <h1 className="mt-2 font-display text-3xl sm:text-5xl text-[var(--ink)] text-balance">
+          <h1 className="font-display text-3xl sm:text-5xl text-[var(--ink)] text-balance">
             Everything the ordering agent does leaves paper.
           </h1>
           <p className="mt-4 max-w-xl text-base text-[var(--ink-muted)]">
