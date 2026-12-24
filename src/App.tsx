@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, getStoredToken, setStoredToken } from './client/api.ts';
+import { api, ApiError, setStoredToken } from './client/api.ts';
 import { NavBar } from './client/components/NavBar.tsx';
 import { LoginPage, SignupPage } from './client/pages/AuthPages.tsx';
 import { ChatPage } from './client/pages/ChatPage.tsx';
@@ -19,7 +19,8 @@ export default function App() {
     normalizePath(typeof window !== 'undefined' ? window.location.pathname : '/'),
   );
   const [user, setUser] = useState<UserProfile | null>(null);
-  const [booting, setBooting] = useState<boolean>(() => Boolean(getStoredToken()));
+  const [booting, setBooting] = useState<boolean>(true);
+  const [bootError, setBootError] = useState<string | null>(null);
 
   const navigate = useCallback((to: string) => {
     const next = normalizePath(to);
@@ -38,31 +39,33 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPop);
   }, []);
 
-  useEffect(() => {
-    const token = getStoredToken();
-    if (!token) {
+  const hydrateSession = useCallback(async (attempt = 0): Promise<void> => {
+    setBootError(null);
+    try {
+      const res = await api.getProfile();
+      setUser(res.user);
       setBooting(false);
-      return;
-    }
-
-    let cancelled = false;
-    api
-      .getProfile()
-      .then((res) => {
-        if (!cancelled) setUser(res.user);
-      })
-      .catch(() => {
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
         setStoredToken(null);
-        if (!cancelled) setUser(null);
-      })
-      .finally(() => {
-        if (!cancelled) setBooting(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
+        setUser(null);
+        setBooting(false);
+        return;
+      }
+      if (attempt < 1) {
+        window.setTimeout(() => {
+          void hydrateSession(attempt + 1);
+        }, 1200);
+        return;
+      }
+      setBootError('Could not reach the server to verify your session. Your login is preserved.');
+      setBooting(false);
+    }
   }, []);
+
+  useEffect(() => {
+    void hydrateSession(0);
+  }, [hydrateSession]);
 
   const handleAuthSuccess = (res: { token: string; user: UserProfile }) => {
     setStoredToken(res.token);
@@ -132,6 +135,24 @@ export default function App() {
         onNavigate={navigate}
         onLogout={() => void handleLogout()}
       />
+      {bootError && (
+        <div
+          role="alert"
+          className="mx-auto mt-3 max-w-4xl px-4 flex flex-wrap items-center justify-between gap-2 border border-[var(--haldi)] bg-[var(--paper)] py-2.5 text-xs"
+        >
+          <span className="text-[var(--ink)]">{bootError}</span>
+          <button
+            type="button"
+            onClick={() => {
+              setBooting(true);
+              void hydrateSession(0);
+            }}
+            className="min-h-[32px] border border-[var(--ink)] px-3 py-1 font-semibold cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
+      )}
       <div className="flex-1">{renderPage()}</div>
     </div>
   );

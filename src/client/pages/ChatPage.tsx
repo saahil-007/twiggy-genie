@@ -69,6 +69,7 @@ async function sendChatTurn(
   const res = await fetch('/api/chat?stream=1', {
     method: 'POST',
     headers,
+    credentials: 'same-origin',
     body: JSON.stringify(payload),
   });
 
@@ -163,6 +164,7 @@ export function ChatPage({ user, onNavigate }: ChatPageProps) {
 
   const [browseOpen, setBrowseOpen] = useState(false);
   const [browseQuery, setBrowseQuery] = useState('');
+  const [browseSort, setBrowseSort] = useState<'distance' | 'rating'>('distance');
   const [browseBusy, setBrowseBusy] = useState(false);
   const [kitchens, setKitchens] = useState<SearchResultRestaurant[]>([]);
   const [selectedMenu, setSelectedMenu] = useState<{
@@ -473,15 +475,17 @@ export function ChatPage({ user, onNavigate }: ChatPageProps) {
     }
   };
 
-  const handleBrowseSearch = async (e?: React.FormEvent) => {
+  const handleBrowseSearch = async (e?: React.FormEvent, sortOverride?: 'distance' | 'rating') => {
     if (e) e.preventDefault();
+    const activeSort = sortOverride ?? browseSort;
     setBrowseBusy(true);
     setActionError(null);
     try {
       const res = await api.searchRestaurants({
         query: browseQuery.trim() || undefined,
         excludeAllergens: sessionAllergens,
-        limit: 8,
+        limit: 12,
+        sort: activeSort,
       });
       setKitchens(res.restaurants);
       setSelectedMenu(null);
@@ -653,31 +657,78 @@ export function ChatPage({ user, onNavigate }: ChatPageProps) {
                   </ul>
                 </div>
               ) : (
-                <ul className="mt-3 divide-y divide-[var(--paper-rule)]">
-                  {kitchens.map((entry) => (
-                    <li key={entry.restaurant.id} className="flex items-center justify-between gap-3 py-2.5 text-xs">
-                      <div className="min-w-0">
-                        <p className="font-semibold text-[var(--ink)] truncate">{entry.restaurant.name}</p>
-                        <p className="font-mono-pass text-[var(--ink-muted)]">
-                          {entry.restaurant.cuisine} · {entry.restaurant.etaMinutes} min · {entry.dishes.length} safe match
-                          {entry.dishes.length === 1 ? '' : 'es'}
-                        </p>
-                      </div>
+                <div>
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--paper-rule)] pb-2">
+                    <p className="font-mono-pass text-[11px] text-[var(--ink-muted)] truncate">
+                      Near {user.addressText} ({user.city})
+                    </p>
+                    <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
-                        onClick={() => void handleOpenKitchenMenu(entry.restaurant.id, entry.restaurant.name)}
-                        className="min-h-[36px] border border-[var(--ink)] px-3 py-1 font-semibold text-[var(--ink)] hover:bg-[var(--steel)] cursor-pointer whitespace-nowrap shrink-0"
+                        onClick={() => {
+                          setBrowseSort('distance');
+                          void handleBrowseSearch(undefined, 'distance');
+                        }}
+                        className={`min-h-[30px] border px-2.5 py-0.5 font-mono-pass text-[11px] cursor-pointer ${
+                          browseSort === 'distance'
+                            ? 'border-[var(--ink)] bg-[var(--ink)] text-[var(--paper)]'
+                            : 'border-[var(--steel-line)] text-[var(--ink)]'
+                        }`}
                       >
-                        Menu
+                        Nearest
                       </button>
-                    </li>
-                  ))}
-                  {!browseBusy && kitchens.length === 0 && (
-                    <li className="py-3 text-xs text-[var(--ink-muted)]">
-                      No open kitchens matched right now.
-                    </li>
-                  )}
-                </ul>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBrowseSort('rating');
+                          void handleBrowseSearch(undefined, 'rating');
+                        }}
+                        className={`min-h-[30px] border px-2.5 py-0.5 font-mono-pass text-[11px] cursor-pointer ${
+                          browseSort === 'rating'
+                            ? 'border-[var(--ink)] bg-[var(--ink)] text-[var(--paper)]'
+                            : 'border-[var(--steel-line)] text-[var(--ink)]'
+                        }`}
+                      >
+                        Top rated
+                      </button>
+                    </div>
+                  </div>
+                  <ul className="mt-1 divide-y divide-[var(--paper-rule)]">
+                    {kitchens.map((entry) => (
+                      <li key={entry.restaurant.id} className="flex items-center justify-between gap-3 py-2.5 text-xs">
+                        <div className="min-w-0">
+                          <p className="font-semibold text-[var(--ink)] truncate">
+                            {entry.restaurant.name}{' '}
+                            <span className="font-mono-pass font-normal text-[var(--ink-muted)]">
+                              ★ {entry.restaurant.rating.toFixed(1)}
+                            </span>
+                          </p>
+                          <p className="font-mono-pass text-[var(--ink-muted)]">
+                            {entry.restaurant.cuisine}
+                            {entry.restaurant.distanceKm !== undefined
+                              ? ` · ${entry.restaurant.distanceKm} km`
+                              : ''}
+                            {' · '}
+                            {entry.restaurant.etaMinutes} min · {entry.restaurant.openHours} ·{' '}
+                            {entry.dishes.length} safe match{entry.dishes.length === 1 ? '' : 'es'}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void handleOpenKitchenMenu(entry.restaurant.id, entry.restaurant.name)}
+                          className="min-h-[36px] border border-[var(--ink)] px-3 py-1 font-semibold text-[var(--ink)] hover:bg-[var(--steel)] cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          Menu
+                        </button>
+                      </li>
+                    ))}
+                    {!browseBusy && kitchens.length === 0 && (
+                      <li className="py-3 text-xs text-[var(--ink-muted)]">
+                        No open kitchens matched right now.
+                      </li>
+                    )}
+                  </ul>
+                </div>
               )}
             </div>
           )}

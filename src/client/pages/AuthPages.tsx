@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { api, ApiError } from '../api.ts';
+import { AddressPicker, type VerifiedAddressValue } from '../components/AddressPicker.tsx';
 import type { City, Diet, UserProfile } from '../types.ts';
 
 const CITIES: City[] = ['Bengaluru', 'Mumbai', 'Delhi', 'Hyderabad', 'Pune', 'Chennai'];
@@ -123,7 +124,11 @@ export function SignupPage({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [city, setCity] = useState<City>('Bengaluru');
-  const [addressText, setAddressText] = useState('');
+  const [address, setAddress] = useState<VerifiedAddressValue>({
+    addressText: '',
+    lat: null,
+    lng: null,
+  });
   const [diet, setDiet] = useState<Diet>('veg');
   const [allergens, setAllergens] = useState<string[]>(['peanut']);
   const [busy, setBusy] = useState(false);
@@ -143,7 +148,10 @@ export function SignupPage({
         email: email.trim(),
         password,
         city,
-        addressText: addressText.trim(),
+        addressText: address.addressText.trim(),
+        ...(address.lat !== null && address.lng !== null
+          ? { lat: address.lat, lng: address.lng }
+          : {}),
         diet,
         allergens,
       });
@@ -227,21 +235,13 @@ export function SignupPage({
             />
           </div>
 
-          <div>
-            <label htmlFor="su-address" className="block text-xs font-semibold">
-              Delivery address
-            </label>
-            <input
-              id="su-address"
-              type="text"
-              required
-              minLength={3}
-              placeholder="e.g. Indiranagar 100 Feet Road"
-              value={addressText}
-              onChange={(e) => setAddressText(e.target.value)}
-              className="mt-1 w-full min-h-[42px] border border-[var(--steel-line)] bg-[var(--paper)] px-3 py-2 text-sm"
-            />
-          </div>
+          <AddressPicker
+            id="su-address"
+            city={city}
+            value={address}
+            onChange={setAddress}
+            onCityDetected={setCity}
+          />
 
           <fieldset>
             <legend className="text-xs font-semibold">Diet rule</legend>

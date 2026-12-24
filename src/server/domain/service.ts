@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { computeEtaMinutes, computeTravelMinutes } from './eta.ts';
+import { computeEtaMinutes, computeTravelMinutes, haversineKm } from './eta.ts';
 import {
   checkDishSafety,
   isRestaurantOpen,
@@ -35,6 +35,7 @@ export interface SearchInput {
   spice?: number;
   excludeAllergens?: string[];
   limit?: number;
+  sort?: 'rating' | 'distance';
 }
 
 export interface SearchResultRestaurant {
@@ -103,8 +104,9 @@ export class TwiggyDomainService {
         let entry = grouped.get(restaurant.id);
         if (!entry) {
           const restEta = computeEtaMinutes(15, user.lat, user.lng, restaurant.lat, restaurant.lng);
+          const distKm = Math.round(haversineKm(user.lat, user.lng, restaurant.lat, restaurant.lng) * 10) / 10;
           entry = {
-            restaurant: toSafeRestaurantSummary(restaurant, restEta, now),
+            restaurant: toSafeRestaurantSummary(restaurant, restEta, now, distKm),
             dishes: [],
             maxRating: restaurant.rating,
           };
@@ -115,7 +117,12 @@ export class TwiggyDomainService {
 
       const limit = Math.min(Math.max(input.limit ?? 10, 1), 25);
       return [...grouped.values()]
-        .sort((a, b) => b.maxRating - a.maxRating)
+        .sort((a, b) => {
+          if (input.sort === 'distance') {
+            return (a.restaurant.distanceKm ?? 9999) - (b.restaurant.distanceKm ?? 9999);
+          }
+          return b.maxRating - a.maxRating;
+        })
         .slice(0, limit)
         .map(({ restaurant, dishes }) => ({
           restaurant,
@@ -145,9 +152,10 @@ export class TwiggyDomainService {
         ? Math.round(dishRows.reduce((acc, d) => acc + d.prepMinutes, 0) / dishRows.length)
         : 15;
       const eta = computeEtaMinutes(avgPrep, user.lat, user.lng, restaurant.lat, restaurant.lng);
+      const distKm = Math.round(haversineKm(user.lat, user.lng, restaurant.lat, restaurant.lng) * 10) / 10;
 
       return {
-        restaurant: toSafeRestaurantSummary(restaurant, eta, now),
+        restaurant: toSafeRestaurantSummary(restaurant, eta, now, distKm),
         dishes: dishRows.map((d) => toSafeDishSummary(d, constraints)),
       };
     });

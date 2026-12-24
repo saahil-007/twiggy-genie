@@ -100,6 +100,7 @@ export interface SafeRestaurantSummary {
   openNow: boolean;
   priceBand: number;
   etaMinutes: number;
+  distanceKm?: number;
 }
 
 export interface SafeDishSummary {

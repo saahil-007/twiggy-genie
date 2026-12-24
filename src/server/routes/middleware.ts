@@ -8,21 +8,41 @@ export type AppEnvVariables = {
   rawToken: string;
 };
 
+export const SESSION_COOKIE_NAME = 'tg_session';
+
 export function extractBearerToken(header: string | undefined): string | null {
   if (!header) return null;
   const match = /^Bearer\s+([^\s]+)$/i.exec(header.trim());
   return match ? match[1] : null;
 }
 
+export function extractSessionCookieToken(cookieHeader: string | undefined): string | null {
+  if (!cookieHeader) return null;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    if (key === SESSION_COOKIE_NAME) {
+      const value = part.slice(idx + 1).trim();
+      return value ? decodeURIComponent(value) : null;
+    }
+  }
+  return null;
+}
+
 export function requireAuth(
   authStore: AuthStore,
   clock: () => Date = () => new Date(),
+  opts: { allowCookie?: boolean } = { allowCookie: true },
 ): MiddlewareHandler<{ Variables: AppEnvVariables }> {
   return async (c, next) => {
-    const raw = extractBearerToken(c.req.header('authorization'));
+    const bearer = extractBearerToken(c.req.header('authorization'));
+    const cookieToken =
+      opts.allowCookie !== false ? extractSessionCookieToken(c.req.header('cookie')) : null;
+    const raw = bearer ?? cookieToken;
     if (!raw) {
       return c.json(
-        { error: { code: 'UNAUTHORIZED', message: 'Missing Bearer token' } },
+        { error: { code: 'UNAUTHORIZED', message: 'Missing authentication token' } },
         401,
       );
     }

@@ -21,8 +21,11 @@
 ## Phase 4: Genie Agent & Web UI
 - [x] Implemented multi-provider Genie agent (`gemini-3.5-flash-lite` -> `gemini-3-flash-preview` -> Groq -> OpenRouter -> Ollama) with `maxRetries: 0`, 15s per-provider timeout, server-enforced constraint extraction, plain-confirmation gate, and zero `place_order` tool exposure.
 - [x] Built Kitchen Pass UI (`/`, `/signup`, `/login`, `/profile`, `/chat`, `/orders`, `/connect`) with SSE streaming, hanging Ticket rail, ConfirmStub, live 5-tier Tiffin tracker, MCP token issuance/revocation, and responsive mobile ticket drawer.
-- [x] Verified `50/50` Vitest tests, `tsc --noEmit`, `vite build`, desktop & mobile Playwright checks (0 console errors), and live Gemini + MCP + Neon Postgres order flow.
+- [x] Hardened session persistence with `HttpOnly; SameSite=Lax` `tg_session` cookies, non-destructive `401`-only logout + retry, sanitized active-cart context for edit-yes turns (`"yes, also add garlic naan"`), free OpenStreetMap Nominatim geocoding (`GET /api/geocode` & `/api/geocode/reverse`), `AddressPicker` UI, and real `distanceKm` + Nearest/Top-rated kitchen sorting (`58/58` Vitest tests, `tsc --noEmit`, `vite build`).
 
-## Phase 5: Evaluation Harness (Awaiting Approval)
-- Pending user approval to start Phase 5 (`npm run eval` across all 40 intents).
+## Phase 5: Evaluation Harness
+- [x] Built independent raw-dataset violation checker (`src/eval/checker.ts`), CLI runner (`src/eval/run.ts`, `npm run eval`), and unit tests (`tests/phase5/eval-checker.test.ts`).
+- [x] Verified live smoke eval (`--limit 6` against local server + Neon Postgres + live Gemini): `0` safety violations, `3/6` passed (`#01`–`#03` PASS; `#04` tightened clarifying-question prompt, `#05` no matching >₹2,000 confirmation emitted in reply, `#06` hit free-tier RPM limit -> increased default `--delay-ms` to `2500`).
+- Full 40-intent sweep ready via `npm run eval -- --base-url <url>`.
+
 

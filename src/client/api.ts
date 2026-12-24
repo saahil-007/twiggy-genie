@@ -65,7 +65,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers.set('content-type', 'application/json');
   }
 
-  const res = await fetch(path, { ...init, headers });
+  const res = await fetch(path, { ...init, headers, credentials: 'same-origin' });
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
 
   if (!res.ok) {
@@ -90,6 +90,8 @@ export const api = {
     phone?: string;
     addressText: string;
     city: City;
+    lat?: number;
+    lng?: number;
     diet: Diet;
     allergens: string[];
     budgetPaise?: number | null;
@@ -148,6 +150,7 @@ export const api = {
     spice?: number;
     excludeAllergens?: string[];
     limit?: number;
+    sort?: 'rating' | 'distance';
   }) {
     const qs = new URLSearchParams();
     if (params.query) qs.set('query', params.query);
@@ -158,7 +161,37 @@ export const api = {
     if (params.spice !== undefined) qs.set('spice', String(params.spice));
     if (params.excludeAllergens?.length) qs.set('exclude_allergens', params.excludeAllergens.join(','));
     if (params.limit) qs.set('limit', String(params.limit));
+    if (params.sort) qs.set('sort', params.sort);
     return request<{ restaurants: SearchResultRestaurant[] }>(`/api/restaurants?${qs.toString()}`);
+  },
+
+  geocodeAddress(q: string, city?: City) {
+    const qs = new URLSearchParams({ q });
+    if (city) qs.set('city', city);
+    return request<{
+      results: Array<{
+        displayName: string;
+        lat: number;
+        lng: number;
+        city: City | null;
+        distanceFromCityCenterKm: number | null;
+      }>;
+      source: string;
+    }>(`/api/geocode?${qs.toString()}`);
+  },
+
+  reverseGeocode(lat: number, lng: number) {
+    const qs = new URLSearchParams({ lat: String(lat), lng: String(lng) });
+    return request<{
+      result: {
+        displayName: string;
+        lat: number;
+        lng: number;
+        city: City | null;
+        distanceFromCityCenterKm: number | null;
+      };
+      source: string;
+    }>(`/api/geocode/reverse?${qs.toString()}`);
   },
 
   getMenu(restaurantId: string) {

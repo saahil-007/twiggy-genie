@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
+import { deleteCookie, setCookie } from 'hono/cookie';
 import { z } from 'zod';
 import { DIETS } from '../db/schema.ts';
 import {
@@ -13,8 +14,25 @@ import {
   type AuthStore,
 } from '../domain/auth.ts';
 import { CITY_CENTERS } from '../domain/eta.ts';
-import { requireAuth, type AppEnvVariables } from './middleware.ts';
+import { SESSION_COOKIE_NAME, requireAuth, type AppEnvVariables } from './middleware.ts';
 import { SlidingWindowRateLimiter } from './rate-limit.ts';
+
+function isSecureRequest(c: Context): boolean {
+  const proto = c.req.header('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
+  if (proto === 'https') return true;
+  if (proto === 'http') return false;
+  return c.req.url.startsWith('https://');
+}
+
+function attachSessionCookie(c: Context, rawToken: string): void {
+  setCookie(c, SESSION_COOKIE_NAME, rawToken, {
+    httpOnly: true,
+    sameSite: 'Lax',
+    path: '/',
+    maxAge: Math.floor(SESSION_TTL_MS / 1000),
+    secure: isSecureRequest(c),
+  });
+}
 
 const CITY_NAMES = ['Bengaluru', 'Mumbai', 'Delhi', 'Hyderabad', 'Pune', 'Chennai'] as const;
 const CitySchema = z.enum(CITY_NAMES);
@@ -111,6 +129,7 @@ export function createAuthRoutes(deps: {
         new Date(now.getTime() + SESSION_TTL_MS),
       );
 
+      attachSessionCookie(c, rawToken);
       return c.json({ token: rawToken, user }, 201);
     } catch (err) {
       if (err instanceof EmailConflictError) {
@@ -149,12 +168,14 @@ export function createAuthRoutes(deps: {
       new Date(now.getTime() + SESSION_TTL_MS),
     );
 
+    attachSessionCookie(c, rawToken);
     return c.json({ token: rawToken, user: record.user }, 200);
   });
 
   app.post('/api/auth/logout', requireAuth(deps.authStore, clock), async (c) => {
     const rawToken = c.get('rawToken');
     await deps.authStore.revokeSessionByTokenHash(hashToken(rawToken), clock());
+    deleteCookie(c, SESSION_COOKIE_NAME, { path: '/' });
     return c.json({ ok: true });
   });
 

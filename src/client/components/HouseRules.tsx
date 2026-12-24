@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { AddressPicker, type VerifiedAddressValue } from './AddressPicker.tsx';
 import type { City, Diet, UserProfile } from '../types.ts';
 
 const CITIES: City[] = ['Bengaluru', 'Mumbai', 'Delhi', 'Hyderabad', 'Pune', 'Chennai'];
@@ -19,7 +20,12 @@ export function HouseRules({ user, onSave }: HouseRulesProps) {
   const [name, setName] = useState(user.name);
   const [phone, setPhone] = useState(user.phone);
   const [city, setCity] = useState<City>(user.city);
-  const [addressText, setAddressText] = useState(user.addressText);
+  const [address, setAddress] = useState<VerifiedAddressValue>({
+    addressText: user.addressText,
+    lat: Number.isFinite(user.lat) ? user.lat : null,
+    lng: Number.isFinite(user.lng) ? user.lng : null,
+    city: user.city,
+  });
   const [diet, setDiet] = useState<Diet>(user.diet);
   const [allergens, setAllergens] = useState<string[]>(user.allergens);
   const [customAllergen, setCustomAllergen] = useState('');
@@ -56,7 +62,10 @@ export function HouseRules({ user, onSave }: HouseRulesProps) {
         name: name.trim(),
         phone: phone.trim(),
         city,
-        addressText: addressText.trim(),
+        addressText: address.addressText.trim(),
+        ...(address.lat !== null && address.lng !== null
+          ? { lat: address.lat, lng: address.lng }
+          : {}),
         diet,
         allergens,
         budgetPaise: budgetNum && Number.isFinite(budgetNum) && budgetNum > 0 ? Math.round(budgetNum * 100) : null,
@@ -142,16 +151,12 @@ export function HouseRules({ user, onSave }: HouseRulesProps) {
       </div>
 
       <div className="mt-4">
-        <label htmlFor="hr-address" className="block text-xs font-semibold text-[var(--ink)]">
-          Delivery address
-        </label>
-        <input
+        <AddressPicker
           id="hr-address"
-          type="text"
-          required
-          value={addressText}
-          onChange={(e) => setAddressText(e.target.value)}
-          className="mt-1 w-full min-h-[42px] border border-[var(--steel-line)] bg-[var(--paper)] px-3 py-2 text-sm"
+          city={city}
+          value={address}
+          onChange={setAddress}
+          onCityDetected={setCity}
         />
       </div>
 

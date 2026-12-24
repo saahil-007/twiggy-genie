@@ -228,6 +228,7 @@ export function toSafeRestaurantSummary(
   restaurant: RestaurantRecord,
   etaMinutes: number,
   now: Date = new Date(),
+  distanceKm?: number,
 ): SafeRestaurantSummary {
   return {
     id: restaurant.id,
@@ -239,6 +240,7 @@ export function toSafeRestaurantSummary(
     openNow: isRestaurantOpen(restaurant, now),
     priceBand: restaurant.priceBand,
     etaMinutes,
+    ...(distanceKm !== undefined ? { distanceKm } : {}),
   };
 }
 

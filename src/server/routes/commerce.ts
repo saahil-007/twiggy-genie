@@ -48,6 +48,7 @@ export function createCommerceRoutes(deps: {
         spice: q.spice ? Number(q.spice) : undefined,
         excludeAllergens,
         limit: q.limit ? Number(q.limit) : undefined,
+        sort: q.sort === 'distance' ? 'distance' : 'rating',
       });
       return c.json({ restaurants: results });
     } catch (err) {

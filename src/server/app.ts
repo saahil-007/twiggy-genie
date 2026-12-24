@@ -11,6 +11,7 @@ import { GenieService } from './agent/service.ts';
 import { createChatRoutes } from './routes/chat.ts';
 import { createAuthRoutes } from './routes/auth.ts';
 import { createCommerceRoutes } from './routes/commerce.ts';
+import { createGeocodeRoutes } from './routes/geocode.ts';
 import type { SlidingWindowRateLimiter } from './routes/rate-limit.ts';
 import { createMcpRoutes } from './mcp/server.ts';
 
@@ -76,6 +77,8 @@ export function createApp(deps: AppDeps = {}) {
       ...(seeded ? { seeded } : {}),
     });
   });
+
+  app.route('/', createGeocodeRoutes());
 
   const authStore = deps.authStore ?? (sql ? new PostgresAuthStore(sql) : null);
   const domainStore = deps.domainStore ?? (sql ? new PostgresDomainStore(sql) : null);
