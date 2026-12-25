@@ -11,6 +11,7 @@ import { Tiffin } from '../components/Tiffin.tsx';
 import type {
   BlockedHold,
   CartView,
+  ContextualSuggestionResponse,
   GenieChatResponse,
   GenieOption,
   OrderPreview,
@@ -48,6 +49,14 @@ const EMPTY_PROMPTS = [
   'Top dosa or idli open now',
 ];
 
+const ORDER_STATUS_ANNOUNCEMENTS: Record<string, string> = {
+  ACCEPTED: 'Kitchen accepted your order and started prep.',
+  PREPARING: 'Chef is preparing your order right now.',
+  OUT_FOR_DELIVERY: 'Your tiffin is out for delivery.',
+  DELIVERED: 'Your order has arrived. Enjoy your meal!',
+  CANCELLED: 'Your order has been cancelled.',
+};
+
 async function sendChatTurn(
   payload: {
     message: string;
@@ -56,7 +65,10 @@ async function sendChatTurn(
     awaitingAmountConfirmation: boolean;
     sessionAllergens: string[];
   },
-  onChit: (chit: ToolChit) => void,
+  callbacks: {
+    onChit: (chit: ToolChit) => void;
+    onTextDelta: (delta: string) => void;
+  },
 ): Promise<GenieChatResponse> {
   const token = getStoredToken();
   const headers: Record<string, string> = {
@@ -123,7 +135,12 @@ async function sendChatTurn(
         if (!dataRaw) continue;
         const parsed = JSON.parse(dataRaw) as unknown;
         if (eventName === 'chit') {
-          onChit(parsed as ToolChit);
+          callbacks.onChit(parsed as ToolChit);
+        } else if (eventName === 'text') {
+          const delta = (parsed as { delta?: string }).delta;
+          if (typeof delta === 'string' && delta.length > 0) {
+            callbacks.onTextDelta(delta);
+          }
         } else if (eventName === 'error') {
           const errPayload = parsed as {
             error?: { code?: string; message?: string; nextStep?: string; next_step?: string };
@@ -169,10 +186,16 @@ export function ChatPage({ user, onNavigate }: ChatPageProps) {
   const [placedOrder, setPlacedOrder] = useState<TrackedOrder | null>(null);
 
   const [messages, setMessages] = useState<CounterMessage[]>([]);
+  const [streamingText, setStreamingText] = useState<string>('');
   const [chits, setChits] = useState<ToolChit[]>([]);
   const [pendingChitLabel, setPendingChitLabel] = useState<string | null>(null);
   const [sessionAllergens, setSessionAllergens] = useState<string[]>([]);
   const [maxPriceRupees, setMaxPriceRupees] = useState<number | null>(null);
+  const [suggestions, setSuggestions] = useState<ContextualSuggestionResponse | null>(null);
+  const [voiceOut, setVoiceOut] = useState(false);
+
+  const [groupShareCode, setGroupShareCode] = useState<string | null>(null);
+  const [groupBusy, setGroupBusy] = useState(false);
 
   const [busyChat, setBusyChat] = useState(false);
   const [busyCart, setBusyCart] = useState(false);
@@ -194,6 +217,30 @@ export function ChatPage({ user, onNavigate }: ChatPageProps) {
 
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const counterEndRef = useRef<HTMLDivElement | null>(null);
+  const announcedOrderTiersRef = useRef<Set<string>>(new Set());
+
+  const speakReply = useCallback(
+    (text: string) => {
+      if (!voiceOut || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+      try {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(text);
+        utter.lang = 'en-IN';
+        window.speechSynthesis.speak(utter);
+      } catch {
+        // Ignore TTS playback block
+      }
+    },
+    [voiceOut],
+  );
+
+  useEffect(() => {
+    return () => {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
 
   useEffect(() => {
     setCart(initialCart);
@@ -202,11 +249,15 @@ export function ChatPage({ user, onNavigate }: ChatPageProps) {
   const loadCart = useCallback(async () => {
     if (!user) return;
     try {
-      const [cartRes, ordersRes] = await Promise.all([
+      const [cartRes, ordersRes, suggRes] = await Promise.all([
         api.getCart(),
         api.listOrders().catch(() => ({ orders: [] as TrackedOrder[] })),
+        api.getSuggestions().catch(() => null),
       ]);
       setCart(cartRes.cart);
+      if (suggRes) {
+        setSuggestions(suggRes);
+      }
       const userAllergenSet = new Set(user.allergens.map((a) => a.toLowerCase()));
       const extraSessionAllergens = cartRes.cart.constraints.allergens.filter(
         (a) => !userAllergenSet.has(a.toLowerCase()),
@@ -218,6 +269,7 @@ export function ChatPage({ user, onNavigate }: ChatPageProps) {
         (o) => o.status !== 'DELIVERED' && o.status !== 'CANCELLED',
       );
       if (activeOrder) {
+        announcedOrderTiersRef.current.add(`${activeOrder.orderId}:${activeOrder.status}`);
         setPlacedOrder(activeOrder);
       }
     } catch {
@@ -231,26 +283,85 @@ export function ChatPage({ user, onNavigate }: ChatPageProps) {
     }
   }, [user, loadCart]);
 
-  // Poll live order status every 5 seconds until terminal status
+  // G3: Subscribe to SSE /api/orders/:id/stream and push live status changes into chat
   useEffect(() => {
-    if (!placedOrder) return;
-    if (placedOrder.status === 'DELIVERED' || placedOrder.status === 'CANCELLED') return;
+    const orderId = placedOrder?.orderId;
+    const status = placedOrder?.status;
+    if (!orderId || !status) return;
+    if (status === 'DELIVERED' || status === 'CANCELLED') return;
 
-    const id = window.setInterval(() => {
-      void api
-        .trackOrder(placedOrder.orderId)
-        .then((res) => setPlacedOrder(res.order))
-        .catch(() => {
-          // Ignore transient poll error
+    announcedOrderTiersRef.current.add(`${orderId}:${status}`);
+    const abortCtrl = new AbortController();
+
+    const connectOrderStream = async () => {
+      const token = getStoredToken();
+      const headers: Record<string, string> = { accept: 'text/event-stream' };
+      if (token) headers.authorization = `Bearer ${token}`;
+
+      try {
+        const res = await fetch(`/api/orders/${encodeURIComponent(orderId)}/stream`, {
+          headers,
+          credentials: 'same-origin',
+          signal: abortCtrl.signal,
         });
-    }, 5000);
+        if (!res.ok || !res.body) return;
 
-    return () => window.clearInterval(id);
-  }, [placedOrder]);
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+
+        while (!abortCtrl.signal.aborted) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split('\n\n');
+          buffer = frames.pop() ?? '';
+
+          for (const frame of frames) {
+            const lines = frame.split('\n');
+            let eventName = 'message';
+            let dataRaw = '';
+            for (const line of lines) {
+              if (line.startsWith('event:')) eventName = line.slice(6).trim();
+              else if (line.startsWith('data:')) dataRaw += line.slice(5).trim();
+            }
+            if (eventName !== 'status' || !dataRaw) continue;
+            const parsed = JSON.parse(dataRaw) as { order?: TrackedOrder };
+            const nextOrder = parsed.order;
+            if (!nextOrder) continue;
+
+            setPlacedOrder(nextOrder);
+            const tierKey = `${nextOrder.orderId}:${nextOrder.status}`;
+            if (!announcedOrderTiersRef.current.has(tierKey)) {
+              announcedOrderTiersRef.current.add(tierKey);
+              const note = ORDER_STATUS_ANNOUNCEMENTS[nextOrder.status];
+              if (note) {
+                const liveText = `Live order update (${nextOrder.orderId}): ${note} ETA ${nextOrder.etaMinutes} min.`;
+                setMessages((prev) => [
+                  ...prev,
+                  {
+                    id: `live-${nextOrder.orderId}-${nextOrder.status}-${Date.now()}`,
+                    role: 'assistant',
+                    text: liveText,
+                  },
+                ]);
+                speakReply(liveText);
+              }
+            }
+          }
+        }
+      } catch {
+        // Ignore aborted or transient SSE disconnect
+      }
+    };
+
+    void connectOrderStream();
+    return () => abortCtrl.abort();
+  }, [placedOrder?.orderId, placedOrder?.status, speakReply]);
 
   useEffect(() => {
     counterEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages.length, chits.length]);
+  }, [messages.length, chits.length, streamingText]);
 
   if (!user) {
     return (
@@ -306,6 +417,7 @@ export function ChatPage({ user, onNavigate }: ChatPageProps) {
       .map((m) => ({ role: m.role, text: m.text }));
 
     setMessages((prev) => [...prev, userMsg]);
+    setStreamingText('');
     setBusyChat(true);
     setPendingChitLabel('checking rail…');
 
@@ -318,8 +430,13 @@ export function ChatPage({ user, onNavigate }: ChatPageProps) {
           awaitingAmountConfirmation,
           sessionAllergens,
         },
-        (chit) => {
-          setChits((prev) => (prev.some((c) => c.id === chit.id) ? prev : [...prev, chit]));
+        {
+          onChit: (chit) => {
+            setChits((prev) => (prev.some((c) => c.id === chit.id) ? prev : [...prev, chit]));
+          },
+          onTextDelta: (delta) => {
+            setStreamingText((prev) => prev + delta);
+          },
         },
       );
 
@@ -336,6 +453,9 @@ export function ChatPage({ user, onNavigate }: ChatPageProps) {
       setPendingConfirmationId(response.pendingConfirmationId);
       setAwaitingAmountConfirmation(response.awaitingAmountConfirmation);
       if (response.placedOrder) {
+        announcedOrderTiersRef.current.add(
+          `${response.placedOrder.orderId}:${response.placedOrder.status}`,
+        );
         setPlacedOrder(response.placedOrder);
       }
       if (response.sessionConstraints.excludeAllergens.length > 0) {
@@ -354,8 +474,11 @@ export function ChatPage({ user, onNavigate }: ChatPageProps) {
         options: response.options,
         blockedHolds: response.blockedHolds,
       };
+      setStreamingText('');
       setMessages((prev) => [...prev, assistantMsg]);
+      speakReply(response.reply);
     } catch (err) {
+      setStreamingText('');
       setMessages((prev) =>
         prev.map((m) => (m.id === userMsg.id ? { ...m, failed: true } : m)),
       );
@@ -577,6 +700,40 @@ export function ChatPage({ user, onNavigate }: ChatPageProps) {
     }
   };
 
+  const handleCreateGroup = async () => {
+    setGroupBusy(true);
+    setActionError(null);
+    try {
+      const res = await api.createGroupOrder(`${user.city} Group Order`);
+      setGroupShareCode(res.group.shareCode);
+    } catch (err) {
+      setActionError({
+        message: err instanceof ApiError ? err.message : 'Could not create group link',
+      });
+    } finally {
+      setGroupBusy(false);
+    }
+  };
+
+  const handleImportGroup = async () => {
+    if (!groupShareCode) return;
+    setGroupBusy(true);
+    setActionError(null);
+    try {
+      const res = await api.importGroupOrder(groupShareCode);
+      setCart(res.cart);
+      invalidatePreview();
+      setGroupShareCode(null);
+    } catch (err) {
+      setActionError({
+        message: err instanceof ApiError ? err.message : 'Could not sync group items',
+        nextStep: err instanceof ApiError ? err.nextStep : undefined,
+      });
+    } finally {
+      setGroupBusy(false);
+    }
+  };
+
   const passRailContent = (
     <div>
       <Ticket
@@ -586,6 +743,11 @@ export function ChatPage({ user, onNavigate }: ChatPageProps) {
         hasActivePreview={Boolean(preview)}
         onSetQuantity={(dishId, qty) => void handleSetQuantity(dishId, qty)}
         onPreview={() => void handlePreview()}
+        groupShareCode={groupShareCode}
+        groupBusy={groupBusy}
+        onCreateGroup={() => void handleCreateGroup()}
+        onImportGroup={() => void handleImportGroup()}
+        onOpenGroup={groupShareCode ? () => onNavigate(`/group/${groupShareCode}`) : undefined}
       />
 
       {preview && (
@@ -806,14 +968,44 @@ export function ChatPage({ user, onNavigate }: ChatPageProps) {
 
           <Rail chits={chits} pendingLabel={pendingChitLabel} />
 
-          {messages.length === 0 ? (
+          {messages.length === 0 && !streamingText ? (
             <div className="border border-[var(--steel-line)] bg-[var(--paper)] p-5">
-              <p className="font-mono-pass text-xs text-[var(--ink-muted)]">READY AT THE PASS</p>
-              <p className="mt-1 text-base font-semibold text-[var(--ink)]">
-                Ask for what you feel like eating, or pick an example below.
+              <p className="font-mono-pass text-xs text-[var(--ink-muted)]">
+                READY AT THE PASS
+                {suggestions
+                  ? ` · ${suggestions.mealSlot.toUpperCase()} (${suggestions.istTimeLabel}) · ${suggestions.weather.summary.toUpperCase()}`
+                  : ''}
               </p>
+              <p className="mt-1 text-base font-semibold text-[var(--ink)]">
+                {suggestions?.favorites?.[0]
+                  ? `Welcome back — want your usual from ${suggestions.favorites[0].restaurantName}, or something new?`
+                  : 'Ask for what you feel like eating (English or Hinglish), or pick an example below.'}
+              </p>
+              {suggestions?.favorites?.[0] && (
+                <div className="mt-3 border border-[var(--leaf)] bg-[var(--steel)] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-mono-pass text-[var(--ink)]">
+                    USUAL: {suggestions.favorites[0].restaurantName} (
+                    {suggestions.favorites[0].topDishes
+                      .filter((d) => d.allowed)
+                      .map((d) => d.dishName)
+                      .slice(0, 2)
+                      .join(', ') || 'menu items'}
+                    )
+                  </span>
+                  <button
+                    type="button"
+                    disabled={busyChat}
+                    onClick={() =>
+                      void handleSend(`Order my usual from ${suggestions.favorites[0].restaurantName}`)
+                    }
+                    className="min-h-[34px] bg-[var(--ink)] px-3 py-1 font-semibold text-[var(--paper)] cursor-pointer"
+                  >
+                    Order my usual
+                  </button>
+                </div>
+              )}
               <div className="mt-4 grid gap-2 sm:grid-cols-2">
-                {EMPTY_PROMPTS.map((prompt) => (
+                {(suggestions?.prompts?.length ? suggestions.prompts : EMPTY_PROMPTS).map((prompt) => (
                   <button
                     key={prompt}
                     type="button"
@@ -881,6 +1073,12 @@ export function ChatPage({ user, onNavigate }: ChatPageProps) {
                   </div>
                 ),
               )}
+
+              {streamingText && (
+                <div className="pb-2">
+                  <p className="whitespace-pre-line text-sm text-[var(--ink)]">{streamingText}</p>
+                </div>
+              )}
             </div>
           )}
 
@@ -934,7 +1132,19 @@ export function ChatPage({ user, onNavigate }: ChatPageProps) {
             </div>
           )}
 
-          <Composer onSend={(text) => void handleSend(text)} disabled={busyChat} />
+          <Composer
+            onSend={(text) => void handleSend(text)}
+            disabled={busyChat}
+            voiceOut={voiceOut}
+            onToggleVoiceOut={() => {
+              setVoiceOut((prev) => {
+                if (prev && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+                  window.speechSynthesis.cancel();
+                }
+                return !prev;
+              });
+            }}
+          />
           <div ref={counterEndRef} />
         </section>
 

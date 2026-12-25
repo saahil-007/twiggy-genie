@@ -4,6 +4,7 @@ import { NavBar } from './client/components/NavBar.tsx';
 import { LoginPage, SignupPage } from './client/pages/AuthPages.tsx';
 import { ChatPage } from './client/pages/ChatPage.tsx';
 import { ConnectPage } from './client/pages/ConnectPage.tsx';
+import { GroupOrderPage } from './client/pages/GroupOrderPage.tsx';
 import { LandingPage } from './client/pages/LandingPage.tsx';
 import { OrdersPage } from './client/pages/OrdersPage.tsx';
 import { ProfilePage } from './client/pages/ProfilePage.tsx';
@@ -111,7 +112,13 @@ export default function App() {
         return <ProfilePage user={user} onUpdated={setUser} onNavigate={navigate} />;
       case '/connect':
         return <ConnectPage user={user} onNavigate={navigate} />;
-      default:
+      default: {
+        if (currentPath.startsWith('/group/')) {
+          const shareCode = decodeURIComponent(currentPath.slice('/group/'.length).split('/')[0] ?? '');
+          if (shareCode) {
+            return <GroupOrderPage shareCode={shareCode} user={user} onNavigate={navigate} />;
+          }
+        }
         return (
           <main className="mx-auto max-w-md px-4 py-12 text-center">
             <div className="border border-[var(--steel-line)] bg-[var(--paper)] p-6">
@@ -127,6 +134,7 @@ export default function App() {
             </div>
           </main>
         );
+      }
     }
   };
 

@@ -52,16 +52,23 @@ export function createChatRoutes(deps: {
 
     if (wantsStream) {
       const encoder = new TextEncoder();
+      let closed = false;
       const stream = new ReadableStream({
         async start(controller) {
           const sendEvent = (event: string, data: unknown) => {
-            controller.enqueue(
-              encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`),
-            );
+            if (closed) return;
+            try {
+              controller.enqueue(
+                encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`),
+              );
+            } catch {
+              closed = true;
+            }
           };
           try {
             const response = await deps.genie.runTurn(user, rawToken, parsed.data, {
               onChit: (chit) => sendEvent('chit', chit),
+              onTextDelta: (delta) => sendEvent('text', { delta }),
             });
             sendEvent('done', response);
           } catch (err) {
@@ -74,8 +81,18 @@ export function createChatRoutes(deps: {
               },
             });
           } finally {
-            controller.close();
+            if (!closed) {
+              closed = true;
+              try {
+                controller.close();
+              } catch {
+                // Already closed
+              }
+            }
           }
+        },
+        cancel() {
+          closed = true;
         },
       });
       return new Response(stream, {

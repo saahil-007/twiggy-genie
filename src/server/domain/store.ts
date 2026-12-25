@@ -1,10 +1,12 @@
-import type { Diet, OrderStatus } from '../db/schema.ts';
+import type { Diet, GroupOrderStatus, OrderStatus } from '../db/schema.ts';
 import type {
   DishRecord,
   OrderPreview,
   OrderRecord,
   OrderTimelineEvent,
   RestaurantRecord,
+  StoredGroupOrder,
+  StoredGroupOrderItem,
   UserProfile,
 } from './types.ts';
 
@@ -51,8 +53,15 @@ export interface DomainTx {
 
   createOrder(order: OrderRecord, initialEvents: OrderTimelineEvent[]): Promise<void>;
   getOrder(orderId: string): Promise<OrderRecord | null>;
+  listUserOrders(userId: string, limit?: number): Promise<OrderRecord[]>;
   getOrderEvents(orderId: string): Promise<OrderTimelineEvent[]>;
   saveOrderProgress(orderId: string, status: OrderStatus, events: OrderTimelineEvent[], cancelledAt?: Date | null): Promise<void>;
+
+  createGroupOrder(group: StoredGroupOrder, initialItems?: StoredGroupOrderItem[]): Promise<void>;
+  getGroupOrder(shareCode: string, lock?: boolean): Promise<{ group: StoredGroupOrder; items: StoredGroupOrderItem[] } | null>;
+  upsertGroupOrderItem(groupOrderId: string, item: StoredGroupOrderItem, restaurantIdToSet?: string | null): Promise<void>;
+  removeGroupOrderItem(groupOrderId: string, guestName: string, dishId: string): Promise<void>;
+  updateGroupOrderStatus(groupOrderId: string, status: GroupOrderStatus): Promise<void>;
 }
 
 export interface DomainStore {

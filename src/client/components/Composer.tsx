@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { Mic, MicOff, Send } from 'lucide-react';
+import { Mic, MicOff, Send, Volume2, VolumeX } from 'lucide-react';
 
 interface ComposerProps {
   onSend: (text: string) => void;
   disabled?: boolean;
   placeholder?: string;
+  voiceOut?: boolean;
+  onToggleVoiceOut?: () => void;
 }
 
 interface SpeechRecognitionInstance {
@@ -22,18 +24,23 @@ export function Composer({
   onSend,
   disabled,
   placeholder = 'Type or press mic — e.g. something spicy under ₹300, no peanuts',
+  voiceOut = false,
+  onToggleVoiceOut,
 }: ComposerProps) {
   const [text, setText] = useState('');
   const [listening, setListening] = useState(false);
   const [speechSupported, setSpeechSupported] = useState(false);
+  const [ttsSupported, setTtsSupported] = useState(false);
   const recRef = useRef<SpeechRecognitionInstance | null>(null);
 
   useEffect(() => {
     const win = window as unknown as {
       SpeechRecognition?: new () => SpeechRecognitionInstance;
       webkitSpeechRecognition?: new () => SpeechRecognitionInstance;
+      speechSynthesis?: SpeechSynthesis;
     };
     setSpeechSupported(Boolean(win.SpeechRecognition || win.webkitSpeechRecognition));
+    setTtsSupported(Boolean(win.speechSynthesis));
     return () => {
       recRef.current?.stop();
     };
@@ -94,6 +101,27 @@ export function Composer({
           className="flex-1 min-w-0 min-h-[44px] border border-[var(--ink)] bg-[var(--paper)] px-3.5 py-2 text-sm text-[var(--ink)] placeholder:text-[var(--ink-muted)]"
         />
 
+        {ttsSupported && onToggleVoiceOut && (
+          <button
+            type="button"
+            onClick={onToggleVoiceOut}
+            aria-label={voiceOut ? 'Mute spoken replies' : 'Speak Genie replies aloud'}
+            aria-pressed={voiceOut}
+            title={voiceOut ? 'Voice output ON' : 'Voice output OFF'}
+            className={`min-h-[44px] min-w-[44px] px-3 border flex items-center justify-center cursor-pointer ${
+              voiceOut
+                ? 'border-[var(--ink)] bg-[var(--ink)] text-[var(--paper)]'
+                : 'border-[var(--ink)] bg-[var(--paper)] text-[var(--ink)] hover:bg-[var(--steel)]'
+            }`}
+          >
+            {voiceOut ? (
+              <Volume2 className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <VolumeX className="h-4 w-4" aria-hidden="true" />
+            )}
+          </button>
+        )}
+
         {speechSupported && (
           <button
             type="button"
@@ -122,7 +150,7 @@ export function Composer({
       </div>
       {listening && (
         <p className="mt-1.5 font-mono-pass text-xs text-[var(--chilli)]">
-          Listening via browser speech recognition…
+          Listening via browser speech recognition (English / Hinglish)…
         </p>
       )}
     </form>

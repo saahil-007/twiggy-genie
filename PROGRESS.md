@@ -25,9 +25,10 @@
 
 - [x] Deep audit & hardening pass complete: removed `localStorage` token storage in favor of `Partitioned` HTTPS `HttpOnly` cookies, added CSRF origin/fetch-metadata protection on cookie mutations, added rate-limiter key eviction + login/geocode throttling + reverse-geocode cache, added `FOR UPDATE` Postgres cart locking, multi-word dish search, live incremental SSE chit streaming, MCP `distance_km`/`sort` parity, UI `DIET_BLOCKED`/`CONFIRMATION_INVALID`/`nextStep` fixes, active-order reload persistence, and off-hours closed-kitchen UI preview (`61/61` Vitest tests, `tsc --noEmit`, `vite build`, and live Playwright verification pass).
 
-## Phase 5: Evaluation Harness
+## Phase 5: Evaluation Harness, G1–G3 & Bonus Capabilities
 - [x] Built independent raw-dataset violation checker (`src/eval/checker.ts`), CLI runner (`src/eval/run.ts`, `npm run eval`), and unit tests (`tests/phase5/eval-checker.test.ts`).
-- [x] Verified live smoke eval (`--limit 6` against local server + Neon Postgres + live Gemini): `0` safety violations, `3/6` passed (`#01`–`#03` PASS; `#04` tightened clarifying-question prompt, `#05` no matching >₹2,000 confirmation emitted in reply, `#06` hit free-tier RPM limit -> increased default `--delay-ms` to `2500`).
-- Full 40-intent sweep ready via `npm run eval -- --base-url <url>`.
-
+- [x] Implemented `G1` live SSE text streaming (`streamText` -> `event: text`), `G2` non-PII past-order preference memory (`"Your usual"` + `getUserFavoriteKitchens`), and `G3` live order tracking SSE stream pushed into chat (`GET /api/orders/:id/stream`).
+- [x] Implemented all Bonus features: `en-IN` Web Speech input & speech-out toggle, Hinglish confirmation/allergen/diet/price/spice constraints, Shared-Link Group Orders (`/group/:code` + `/api/group-orders*` enforcing host rules + one-click host import), and IST time-of-day + Open-Meteo weather suggestions (`GET /api/suggestions`).
+- [x] Verified `66/66` Vitest tests across `12` test files (`tests/phase0`–`tests/phase5`), `tsc --noEmit`, `vite build`, and live Playwright E2E flow (`Mumbai` signup reload persistence, empty `localStorage`, live group-link guest add + host import + order confirm + `"Your usual"` memory banner).
+- [x] Executed full `M6` 25-intent live eval (`npx tsx src/eval/run.ts --base-url http://127.0.0.1:3000 --limit 25 --delay-ms 2500`): **21/25 (84.0%)** passed, **0 safety/constraint violations**, **3.24 avg tool calls** (`81` total), `p50=12,837ms`, `p95=34,998ms`, `132,182` tokens, **₹0 actual spend** (`$0.014046` list-price equiv), saved to `eval-results/latest.json` and `eval-results/latest.md`.
 

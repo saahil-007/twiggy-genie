@@ -1,5 +1,5 @@
 import type postgres from 'postgres';
-import type { Diet, OrderStatus, VegType } from '../db/schema.ts';
+import type { Diet, GroupOrderStatus, OrderStatus, VegType } from '../db/schema.ts';
 import type { DomainStore, DomainTx, StoredCart, StoredConfirmation } from './store.ts';
 import type {
   DishRecord,
@@ -7,6 +7,8 @@ import type {
   OrderRecord,
   OrderTimelineEvent,
   RestaurantRecord,
+  StoredGroupOrder,
+  StoredGroupOrderItem,
   UserProfile,
 } from './types.ts';
 
@@ -350,6 +352,30 @@ export class PostgresDomainStore implements DomainStore {
           }));
         },
 
+        listUserOrders: async (userId, limit = 20) => {
+          const rows = await q`
+            SELECT * FROM orders
+            WHERE user_id = ${userId}
+            ORDER BY placed_at DESC
+            LIMIT ${limit}
+          `;
+          return rows.map((o) => ({
+            id: String(o.id),
+            userId: String(o.user_id),
+            restaurantId: String(o.restaurant_id),
+            confirmationId: String(o.confirmation_id),
+            linesSnapshot: parseJsonArray<OrderPreview['lines'][number]>(o.lines_snapshot),
+            totalPaise: Number(o.total_paise),
+            prepMinutes: Number(o.prep_minutes),
+            travelMinutes: Number(o.travel_minutes),
+            etaMinutes: Number(o.eta_minutes),
+            addressText: String(o.address_text),
+            status: String(o.status) as OrderStatus,
+            placedAt: new Date(String(o.placed_at)),
+            cancelledAt: o.cancelled_at ? new Date(String(o.cancelled_at)) : null,
+          }));
+        },
+
         saveOrderProgress: async (orderId, status, events, cancelledAt) => {
           if (cancelledAt !== undefined) {
             await q`
@@ -366,6 +392,98 @@ export class PostgresDomainStore implements DomainStore {
               ON CONFLICT (order_id, status) DO NOTHING
             `;
           }
+        },
+
+        createGroupOrder: async (group, initialItems = []) => {
+          await q`
+            INSERT INTO group_orders (
+              id, share_code, host_user_id, title, city, restaurant_id,
+              diet, allergens, status, expires_at, created_at
+            ) VALUES (
+              ${group.id}, ${group.shareCode}, ${group.hostUserId}, ${group.title},
+              ${group.city}, ${group.restaurantId}, ${group.diet},
+              ${JSON.stringify(group.allergens)}::jsonb, ${group.status},
+              ${group.expiresAt}, ${group.createdAt}
+            )
+          `;
+          for (const item of initialItems) {
+            await q`
+              INSERT INTO group_order_items (group_order_id, guest_name, dish_id, quantity, unit_price_paise)
+              VALUES (${group.id}, ${item.guestName}, ${item.dishId}, ${item.quantity}, ${item.unitPricePaise})
+              ON CONFLICT (group_order_id, guest_name, dish_id) DO UPDATE SET
+                quantity = EXCLUDED.quantity,
+                unit_price_paise = EXCLUDED.unit_price_paise
+            `;
+          }
+        },
+
+        getGroupOrder: async (shareCode, lock = false) => {
+          const rows = lock
+            ? await q`SELECT * FROM group_orders WHERE share_code = ${shareCode} FOR UPDATE`
+            : await q`SELECT * FROM group_orders WHERE share_code = ${shareCode} LIMIT 1`;
+          if (rows.length === 0) return null;
+          const g = rows[0];
+          const group: StoredGroupOrder = {
+            id: String(g.id),
+            shareCode: String(g.share_code),
+            hostUserId: String(g.host_user_id),
+            title: String(g.title),
+            city: String(g.city),
+            restaurantId: g.restaurant_id ? String(g.restaurant_id) : null,
+            diet: String(g.diet) as Diet,
+            allergens: parseJsonArray<string>(g.allergens),
+            status: String(g.status) as GroupOrderStatus,
+            expiresAt: new Date(String(g.expires_at)),
+            createdAt: new Date(String(g.created_at)),
+          };
+          const itemRows = await q`
+            SELECT * FROM group_order_items
+            WHERE group_order_id = ${group.id}
+            ORDER BY id ASC
+          `;
+          const items: StoredGroupOrderItem[] = itemRows.map((i) => ({
+            id: Number(i.id),
+            groupOrderId: String(i.group_order_id),
+            guestName: String(i.guest_name),
+            dishId: String(i.dish_id),
+            quantity: Number(i.quantity),
+            unitPricePaise: Number(i.unit_price_paise),
+          }));
+          return { group, items };
+        },
+
+        upsertGroupOrderItem: async (groupOrderId, item, restaurantIdToSet) => {
+          if (restaurantIdToSet) {
+            await q`
+              UPDATE group_orders
+              SET restaurant_id = ${restaurantIdToSet}
+              WHERE id = ${groupOrderId} AND restaurant_id IS NULL
+            `;
+          }
+          await q`
+            INSERT INTO group_order_items (group_order_id, guest_name, dish_id, quantity, unit_price_paise)
+            VALUES (${groupOrderId}, ${item.guestName}, ${item.dishId}, ${item.quantity}, ${item.unitPricePaise})
+            ON CONFLICT (group_order_id, guest_name, dish_id) DO UPDATE SET
+              quantity = EXCLUDED.quantity,
+              unit_price_paise = EXCLUDED.unit_price_paise
+          `;
+        },
+
+        removeGroupOrderItem: async (groupOrderId, guestName, dishId) => {
+          await q`
+            DELETE FROM group_order_items
+            WHERE group_order_id = ${groupOrderId}
+              AND LOWER(guest_name) = LOWER(${guestName})
+              AND dish_id = ${dishId}
+          `;
+        },
+
+        updateGroupOrderStatus: async (groupOrderId, status) => {
+          await q`
+            UPDATE group_orders
+            SET status = ${status}
+            WHERE id = ${groupOrderId}
+          `;
         },
       };
 

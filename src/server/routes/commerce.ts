@@ -20,9 +20,23 @@ export function createCommerceRoutes(deps: {
   authStore: AuthStore;
   domain: TwiggyDomainService;
   clock?: () => Date;
+  weatherFetch?: typeof fetch;
+  orderStreamIntervalMs?: number;
 }) {
   const app = new Hono<{ Variables: AppEnvVariables }>();
   const authMiddleware = requireAuth(deps.authStore, deps.clock);
+
+  app.get('/api/suggestions', authMiddleware, async (c) => {
+    const { userId } = c.get('auth');
+    try {
+      const suggestions = await deps.domain.getContextualSuggestions(userId, {
+        weatherFetch: deps.weatherFetch,
+      });
+      return c.json(suggestions);
+    } catch (err) {
+      return handleRouteError(c, err);
+    }
+  });
 
   app.get('/api/restaurants', authMiddleware, async (c) => {
     const { userId } = c.get('auth');
@@ -131,6 +145,103 @@ export function createCommerceRoutes(deps: {
     const orders = await deps.authStore.listUserOrders(userId);
     const tracked = await Promise.all(orders.map((o) => deps.domain.trackOrder(userId, o.id)));
     return c.json({ orders: tracked });
+  });
+
+  app.get('/api/orders/:id/stream', authMiddleware, async (c) => {
+    const { userId } = c.get('auth');
+    const orderId = c.req.param('id');
+
+    let initial;
+    try {
+      initial = await deps.domain.trackOrder(userId, orderId);
+    } catch (err) {
+      return handleRouteError(c, err);
+    }
+
+    const encoder = new TextEncoder();
+    const pollMs = Math.max(250, deps.orderStreamIntervalMs ?? 2000);
+    let closed = false;
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const onceMode = c.req.query('once') === '1';
+
+    const cleanup = () => {
+      closed = true;
+      if (timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+    };
+
+    c.req.raw.signal?.addEventListener('abort', cleanup, { once: true });
+
+    const stream = new ReadableStream({
+      start(controller) {
+        const sendStatus = (orderPayload: typeof initial) => {
+          if (closed) return;
+          try {
+            controller.enqueue(
+              encoder.encode(`event: status\ndata: ${JSON.stringify({ order: orderPayload })}\n\n`),
+            );
+          } catch {
+            cleanup();
+          }
+        };
+
+        let lastStatus = initial.status;
+        let lastTimelineLen = initial.timeline.length;
+        sendStatus(initial);
+
+        if (onceMode || initial.status === 'DELIVERED' || initial.status === 'CANCELLED') {
+          cleanup();
+          try {
+            controller.close();
+          } catch {
+            // Already closed
+          }
+          return;
+        }
+
+        timer = setInterval(async () => {
+          if (closed) {
+            cleanup();
+            return;
+          }
+          try {
+            const current = await deps.domain.trackOrder(userId, orderId);
+            if (current.status !== lastStatus || current.timeline.length !== lastTimelineLen) {
+              lastStatus = current.status;
+              lastTimelineLen = current.timeline.length;
+              sendStatus(current);
+            } else if (!closed) {
+              controller.enqueue(encoder.encode(': keepalive\n\n'));
+            }
+            if (current.status === 'DELIVERED' || current.status === 'CANCELLED') {
+              cleanup();
+              controller.close();
+            }
+          } catch {
+            cleanup();
+            try {
+              controller.close();
+            } catch {
+              // Ignore
+            }
+          }
+        }, pollMs);
+      },
+      cancel() {
+        cleanup();
+      },
+    });
+
+    return new Response(stream, {
+      status: 200,
+      headers: {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-cache, no-transform',
+        'x-accel-buffering': 'no',
+      },
+    });
   });
 
   app.get('/api/orders/:id', authMiddleware, async (c) => {

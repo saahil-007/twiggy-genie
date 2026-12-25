@@ -30,9 +30,18 @@ const PLAIN_YES_EXACT = new Set([
   'haan',
   'ha',
   'hanji',
+  'haanji',
+  'han ji',
+  'theek hai',
+  'thik hai',
+  'kar do',
+  'kardo',
+  'order kar do',
+  'bhej do',
 ]);
 
-const EDIT_CAVEAT_PATTERN = /\b(but|except|make|change|add|remove|wait|no|instead|more|less|cancel|swap|two|three|2|3)\b/i;
+const EDIT_CAVEAT_PATTERN =
+  /\b(but|except|make|change|add|remove|wait|no|instead|more|less|cancel|swap|two|three|2|3|aur|bhi|badal|nahi|mat|kam|zyada)\b/i;
 
 /**
  * PRD §8: Plain "yes" (without edits or caveats) triggers order confirmation in server code.
@@ -50,7 +59,8 @@ export function isPlainYesConfirmation(message: string): boolean {
   return PLAIN_YES_EXACT.has(normalized);
 }
 
-const AMOUNT_CAVEAT_WORDS_PATTERN = /\b(but|except|make|change|add|remove|wait|no|instead|more|less|cancel|swap|two|three)\b/i;
+const AMOUNT_CAVEAT_WORDS_PATTERN =
+  /\b(but|except|make|change|add|remove|wait|no|instead|more|less|cancel|swap|two|three|aur|bhi|badal|nahi|mat|kam|zyada)\b/i;
 
 /**
  * Extracts a standalone numeric rupee confirmation like "2401", "₹2,401", "confirm 2401".
@@ -61,7 +71,7 @@ export function extractConfirmAmountRupees(message: string): number | null {
   if (!cleaned || AMOUNT_CAVEAT_WORDS_PATTERN.test(cleaned)) {
     return null;
   }
-  const match = cleaned.match(/^(?:yes[, ]*|confirm[, ]*)?(?:₹|rs\.?|inr)?\s*([\d,]+(?:\.\d{1,2})?)[.!]*$/i);
+  const match = cleaned.match(/^(?:yes[, ]*|haan[, ]*|confirm[, ]*)?(?:₹|rs\.?|inr)?\s*([\d,]+(?:\.\d{1,2})?)[.!]*$/i);
   if (!match) return null;
   const parsed = Number(match[1].replace(/,/g, ''));
   return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
@@ -70,31 +80,43 @@ export function extractConfirmAmountRupees(message: string): number | null {
 const KNOWN_ALLERGENS = [
   'peanut',
   'peanuts',
+  'moongfali',
+  'mungfali',
   'tree nut',
   'tree_nut',
   'nuts',
+  'kaju',
+  'badam',
   'dairy',
   'milk',
+  'doodh',
   'gluten',
   'wheat',
+  'maida',
   'soy',
   'soya',
   'egg',
   'eggs',
+  'anda',
   'shellfish',
+  'prawn',
+  'prawns',
   'sesame',
+  'til',
   'fish',
   'mustard',
 ] as const;
 
 function normalizeAllergenToken(raw: string): string {
   const lower = raw.toLowerCase().trim();
-  if (lower === 'peanuts') return 'peanut';
-  if (lower === 'eggs') return 'egg';
+  if (lower === 'peanuts' || lower === 'moongfali' || lower === 'mungfali') return 'peanut';
+  if (lower === 'eggs' || lower === 'anda') return 'egg';
   if (lower === 'soya') return 'soy';
-  if (lower === 'milk') return 'dairy';
-  if (lower === 'wheat') return 'gluten';
-  if (lower === 'tree nut' || lower === 'nuts') return 'tree_nut';
+  if (lower === 'milk' || lower === 'doodh') return 'dairy';
+  if (lower === 'wheat' || lower === 'maida') return 'gluten';
+  if (lower === 'tree nut' || lower === 'nuts' || lower === 'kaju' || lower === 'badam') return 'tree_nut';
+  if (lower === 'prawn' || lower === 'prawns') return 'shellfish';
+  if (lower === 'til') return 'sesame';
   return lower;
 }
 
@@ -104,16 +126,20 @@ export function extractTypedConstraints(message: string): SessionConstraintExtra
 
   for (const allergen of KNOWN_ALLERGENS) {
     const escaped = allergen.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const pat = new RegExp(`(?:no|without|avoid|free\\s+of|allergic\\s+to)\\s+(?:any\\s+)?${escaped}\\b`, 'i');
-    if (pat.test(lower) || new RegExp(`\\b${escaped}[-\\s]?free\\b`, 'i').test(lower)) {
+    const patPrefix = new RegExp(
+      `(?:no|without|avoid|free\\s+of|allergic\\s+to|bina|ke\\s+bina)\\s+(?:any\\s+)?${escaped}\\b`,
+      'i',
+    );
+    const patSuffix = new RegExp(`\\b${escaped}(?:[-\\s]?free|\\s+(?:nahi|mat|band))\\b`, 'i');
+    if (patPrefix.test(lower) || patSuffix.test(lower)) {
       excludeAllergens.add(normalizeAllergenToken(allergen));
     }
   }
 
   let diet: 'veg' | 'jain' | undefined;
-  if (/\bjain\b/i.test(lower)) {
+  if (/\b(?:jain|bina\s+(?:pyaz|onion|garlic)\s*(?:lehsun|garlic)?)\b/i.test(lower)) {
     diet = 'jain';
-  } else if (/\b(?:vegetarian|pure\s*veg|i(?:'m| am)\s*veg)\b/i.test(lower)) {
+  } else if (/\b(?:vegetarian|pure\s*veg|shakahari|i(?:'m| am)\s*veg)\b/i.test(lower)) {
     diet = 'veg';
   }
 
@@ -121,21 +147,34 @@ export function extractTypedConstraints(message: string): SessionConstraintExtra
   const priceMatch = lower.match(
     /(?:under|below|less\s+than|max|within|budget\s*(?:of|is)?|<=)\s*(?:₹|rs\.?|inr)?\s*(\d{2,5})/i,
   );
+  const hinglishPriceMatch = lower.match(
+    /(?:₹|rs\.?|inr)?\s*(\d{2,5})\s*(?:rupaye?|rs\.?|inr)?\s*(?:ke\s+andar|ke\s+niche|tak|se\s+kam)\b/i,
+  );
   if (priceMatch) {
     maxPriceRupees = Number(priceMatch[1]);
+  } else if (hinglishPriceMatch) {
+    maxPriceRupees = Number(hinglishPriceMatch[1]);
   }
 
   let maxEtaMin: number | undefined;
   const etaMatch = lower.match(/(?:in|within|under|less\s+than|max)\s*(\d{1,3})\s*(?:min|mins|minutes)\b/i);
+  const hinglishEtaMatch = lower.match(/(\d{1,3})\s*(?:min|mins|minute|minutes)\s*(?:mein|me|ke\s+andar|tak)\b/i);
   if (etaMatch) {
     maxEtaMin = Number(etaMatch[1]);
+  } else if (hinglishEtaMatch) {
+    maxEtaMin = Number(hinglishEtaMatch[1]);
   }
 
   let minSpice: number | undefined;
-  if (/\b(?:very\s+spicy|extra\s+spicy|fiery|hot)\b/i.test(lower)) {
-    minSpice = 4;
-  } else if (/\bspicy\b/i.test(lower) && !/\b(?:not\s+spicy|non[- ]?spicy|no\s+spice|mild)\b/i.test(lower)) {
-    minSpice = 3;
+  const negatedMild = /\b(?:not\s+spicy|non[- ]?spicy|no\s+spice|mild|kam\s+teekha|teekha\s+nahi|bina\s+mirchi)\b/i.test(
+    lower,
+  );
+  if (!negatedMild) {
+    if (/\b(?:very\s+spicy|extra\s+spicy|fiery|hot|bahut\s+teekha|zyada\s+teekha|full\s+spicy)\b/i.test(lower)) {
+      minSpice = 4;
+    } else if (/\b(?:spicy|teekha|teekhi|tikha|mirchi|chatpata|masaledar)\b/i.test(lower)) {
+      minSpice = 3;
+    }
   }
 
   return {

@@ -135,6 +135,8 @@ export function requireAuth(
 
 export function domainErrorStatus(code: DomainError['code']): ContentfulStatusCode {
   switch (code) {
+    case 'FORBIDDEN':
+      return 403;
     case 'NOT_FOUND':
       return 404;
     case 'CART_CONFLICT':

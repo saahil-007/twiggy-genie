@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { DIETS, ORDER_STATUSES, VEG_TYPES, type Diet, type OrderStatus, type VegType } from '../db/schema.ts';
+import { DIETS, GROUP_ORDER_STATUSES, ORDER_STATUSES, VEG_TYPES, type Diet, type GroupOrderStatus, type OrderStatus, type VegType } from '../db/schema.ts';
 
 export const DomainErrorCodeSchema = z.enum([
   'ALLERGEN_BLOCKED',
@@ -12,6 +12,7 @@ export const DomainErrorCodeSchema = z.enum([
   'NOT_CANCELLABLE',
   'NOT_FOUND',
   'VALIDATION_ERROR',
+  'FORBIDDEN',
 ]);
 
 export type DomainErrorCode = z.infer<typeof DomainErrorCodeSchema>;
@@ -33,6 +34,7 @@ export class DomainError extends Error {
 export const DietSchema = z.enum(DIETS);
 export const VegTypeSchema = z.enum(VEG_TYPES);
 export const OrderStatusSchema = z.enum(ORDER_STATUSES);
+export const GroupOrderStatusSchema = z.enum(GROUP_ORDER_STATUSES);
 
 export interface UserProfile {
   id: string;
@@ -188,4 +190,81 @@ export interface TrackedOrder {
   totalPaise: number;
   lines: OrderPreview['lines'];
   timeline: OrderTimelineEvent[];
+}
+
+export interface StoredGroupOrder {
+  id: string;
+  shareCode: string;
+  hostUserId: string;
+  title: string;
+  city: string;
+  restaurantId: string | null;
+  diet: Diet;
+  allergens: string[];
+  status: GroupOrderStatus;
+  expiresAt: Date;
+  createdAt: Date;
+}
+
+export interface StoredGroupOrderItem {
+  id?: number;
+  groupOrderId: string;
+  guestName: string;
+  dishId: string;
+  quantity: number;
+  unitPricePaise: number;
+}
+
+export interface GroupOrderLineView {
+  guestName: string;
+  dishId: string;
+  dishName: string;
+  quantity: number;
+  unitPricePaise: number;
+  lineTotalPaise: number;
+  vegType: VegType;
+  jainFriendly: boolean;
+}
+
+/** Public-safe group order view: strictly zero host PII (email, phone, street address, userId). */
+export interface GroupOrderView {
+  shareCode: string;
+  title: string;
+  city: string;
+  restaurantId: string | null;
+  restaurantName: string | null;
+  diet: Diet;
+  allergens: string[];
+  status: GroupOrderStatus;
+  expiresAt: string;
+  lines: GroupOrderLineView[];
+  totalPaise: number;
+}
+
+export interface FavoriteKitchenSuggestion {
+  restaurantId: string;
+  restaurantName: string;
+  openNow: boolean;
+  orderCount: number;
+  lastOrderedAt: string;
+  topDishes: Array<{
+    dishId: string;
+    dishName: string;
+    count: number;
+    lastQuantity: number;
+    pricePaise: number;
+    allowed: boolean;
+  }>;
+}
+
+export interface ContextualSuggestionResponse {
+  mealSlot: 'Breakfast' | 'Lunch' | 'Evening snacks' | 'Dinner' | 'Late-night';
+  istTimeLabel: string;
+  weather: {
+    condition: 'rainy' | 'hot' | 'cool' | 'pleasant';
+    summary: string;
+    tempC: number | null;
+  };
+  favorites: FavoriteKitchenSuggestion[];
+  prompts: string[];
 }

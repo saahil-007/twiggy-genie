@@ -225,3 +225,44 @@ export const orderEvents = pgTable(
   },
   (t) => [uniqueIndex('order_events_order_status_uniq').on(t.orderId, t.status)],
 );
+
+export const GROUP_ORDER_STATUSES = ['OPEN', 'IMPORTED', 'CLOSED'] as const;
+export type GroupOrderStatus = (typeof GROUP_ORDER_STATUSES)[number];
+
+export const groupOrders = pgTable(
+  'group_orders',
+  {
+    id: text('id').primaryKey(),
+    shareCode: text('share_code').notNull().unique(),
+    hostUserId: text('host_user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    title: text('title').notNull().default('Table Group Order'),
+    city: text('city').notNull(),
+    restaurantId: text('restaurant_id').references(() => restaurants.id, { onDelete: 'set null' }),
+    diet: text('diet').$type<Diet>().notNull(),
+    allergens: jsonb('allergens').$type<string[]>().notNull().default([]),
+    status: text('status').$type<GroupOrderStatus>().notNull().default('OPEN'),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('group_orders_host_idx').on(t.hostUserId)],
+);
+
+export const groupOrderItems = pgTable(
+  'group_order_items',
+  {
+    id: serial('id').primaryKey(),
+    groupOrderId: text('group_order_id')
+      .notNull()
+      .references(() => groupOrders.id, { onDelete: 'cascade' }),
+    guestName: text('guest_name').notNull(),
+    dishId: text('dish_id')
+      .notNull()
+      .references(() => dishes.id, { onDelete: 'cascade' }),
+    quantity: integer('quantity').notNull(),
+    unitPricePaise: integer('unit_price_paise').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('group_order_items_guest_dish_uniq').on(t.groupOrderId, t.guestName, t.dishId)],
+);

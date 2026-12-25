@@ -1,10 +1,12 @@
-import type { OrderStatus } from '../db/schema.ts';
+import type { GroupOrderStatus, OrderStatus } from '../db/schema.ts';
 import type { DomainStore, DomainTx, StoredCart, StoredConfirmation } from './store.ts';
 import type {
   DishRecord,
   OrderRecord,
   OrderTimelineEvent,
   RestaurantRecord,
+  StoredGroupOrder,
+  StoredGroupOrderItem,
   UserProfile,
 } from './types.ts';
 
@@ -16,6 +18,8 @@ export class MemoryDomainStore implements DomainStore {
   readonly confirmations = new Map<string, StoredConfirmation>();
   readonly orders = new Map<string, OrderRecord>();
   readonly orderEvents = new Map<string, OrderTimelineEvent[]>();
+  readonly groupOrders = new Map<string, StoredGroupOrder>();
+  readonly groupOrderItems = new Map<string, StoredGroupOrderItem[]>();
 
   private lock: Promise<void> = Promise.resolve();
 
@@ -136,6 +140,12 @@ export class MemoryDomainStore implements DomainStore {
         const o = this.orders.get(orderId);
         return o ? { ...o } : null;
       },
+      listUserOrders: async (userId, limit = 20) =>
+        [...this.orders.values()]
+          .filter((o) => o.userId === userId)
+          .sort((a, b) => b.placedAt.getTime() - a.placedAt.getTime())
+          .slice(0, limit)
+          .map((o) => ({ ...o })),
       getOrderEvents: async (orderId) => [...(this.orderEvents.get(orderId) ?? [])],
       saveOrderProgress: async (orderId, status: OrderStatus, events, cancelledAt) => {
         const o = this.orders.get(orderId);
@@ -144,6 +154,57 @@ export class MemoryDomainStore implements DomainStore {
           if (cancelledAt !== undefined) o.cancelledAt = cancelledAt;
         }
         this.orderEvents.set(orderId, [...events]);
+      },
+      createGroupOrder: async (group, initialItems = []) => {
+        this.groupOrders.set(group.shareCode, { ...group, allergens: [...group.allergens] });
+        this.groupOrderItems.set(
+          group.id,
+          initialItems.map((i) => ({ ...i })),
+        );
+      },
+      getGroupOrder: async (shareCode, _lock) => {
+        const g = this.groupOrders.get(shareCode);
+        if (!g) return null;
+        const items = this.groupOrderItems.get(g.id) ?? [];
+        return {
+          group: { ...g, allergens: [...g.allergens] },
+          items: items.map((i) => ({ ...i })),
+        };
+      },
+      upsertGroupOrderItem: async (groupOrderId, item, restaurantIdToSet) => {
+        if (restaurantIdToSet !== undefined) {
+          for (const g of this.groupOrders.values()) {
+            if (g.id === groupOrderId && !g.restaurantId) {
+              g.restaurantId = restaurantIdToSet;
+            }
+          }
+        }
+        const items = this.groupOrderItems.get(groupOrderId) ?? [];
+        const idx = items.findIndex(
+          (i) => i.guestName.toLowerCase() === item.guestName.toLowerCase() && i.dishId === item.dishId,
+        );
+        if (idx >= 0) {
+          items[idx] = { ...item };
+        } else {
+          items.push({ ...item });
+        }
+        this.groupOrderItems.set(groupOrderId, items);
+      },
+      removeGroupOrderItem: async (groupOrderId, guestName, dishId) => {
+        const items = this.groupOrderItems.get(groupOrderId) ?? [];
+        this.groupOrderItems.set(
+          groupOrderId,
+          items.filter(
+            (i) => !(i.guestName.toLowerCase() === guestName.toLowerCase() && i.dishId === dishId),
+          ),
+        );
+      },
+      updateGroupOrderStatus: async (groupOrderId, status: GroupOrderStatus) => {
+        for (const g of this.groupOrders.values()) {
+          if (g.id === groupOrderId) {
+            g.status = status;
+          }
+        }
       },
     };
 

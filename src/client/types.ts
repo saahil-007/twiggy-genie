@@ -193,3 +193,56 @@ export interface GenieChatResponse {
   estimatedListCostUsd: number;
   degraded: boolean;
 }
+
+export interface GroupOrderLineView {
+  guestName: string;
+  dishId: string;
+  dishName: string;
+  quantity: number;
+  unitPricePaise: number;
+  lineTotalPaise: number;
+  vegType: 'veg' | 'egg' | 'nonveg';
+  jainFriendly: boolean;
+}
+
+export interface GroupOrderView {
+  shareCode: string;
+  title: string;
+  city: City;
+  restaurantId: string | null;
+  restaurantName: string | null;
+  diet: Diet;
+  allergens: string[];
+  status: 'OPEN' | 'IMPORTED' | 'CLOSED';
+  expiresAt: string;
+  lines: GroupOrderLineView[];
+  totalPaise: number;
+}
+
+export interface FavoriteKitchenSuggestion {
+  restaurantId: string;
+  restaurantName: string;
+  openNow: boolean;
+  orderCount: number;
+  lastOrderedAt: string;
+  topDishes: Array<{
+    dishId: string;
+    dishName: string;
+    count: number;
+    lastQuantity: number;
+    pricePaise: number;
+    allowed: boolean;
+  }>;
+}
+
+export interface ContextualSuggestionResponse {
+  mealSlot: 'Breakfast' | 'Lunch' | 'Evening snacks' | 'Dinner' | 'Late-night';
+  istTimeLabel: string;
+  weather: {
+    condition: 'rainy' | 'hot' | 'cool' | 'pleasant';
+    summary: string;
+    tempC: number | null;
+  };
+  favorites: FavoriteKitchenSuggestion[];
+  prompts: string[];
+}

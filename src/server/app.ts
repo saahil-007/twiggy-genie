@@ -12,6 +12,7 @@ import { createChatRoutes } from './routes/chat.ts';
 import { createAuthRoutes } from './routes/auth.ts';
 import { createCommerceRoutes } from './routes/commerce.ts';
 import { createGeocodeRoutes } from './routes/geocode.ts';
+import { createGroupRoutes } from './routes/group.ts';
 import type { SlidingWindowRateLimiter } from './routes/rate-limit.ts';
 import { createMcpRoutes } from './mcp/server.ts';
 
@@ -26,7 +27,10 @@ export interface AppDeps {
   evalRateLimiter?: SlidingWindowRateLimiter;
   authRateLimiter?: SlidingWindowRateLimiter;
   geocodeRateLimiter?: SlidingWindowRateLimiter;
+  groupRateLimiter?: SlidingWindowRateLimiter;
   geocodeFetch?: typeof fetch;
+  weatherFetch?: typeof fetch;
+  orderStreamIntervalMs?: number;
   genieModels?: ModelCandidate[];
   mcpUrl?: string;
 }
@@ -140,6 +144,17 @@ export function createApp(deps: AppDeps = {}) {
         authStore,
         domain,
         clock: deps.clock,
+        weatherFetch: deps.weatherFetch,
+        orderStreamIntervalMs: deps.orderStreamIntervalMs,
+      }),
+    );
+    app.route(
+      '/',
+      createGroupRoutes({
+        authStore,
+        domain,
+        clock: deps.clock,
+        rateLimiter: deps.groupRateLimiter,
       }),
     );
     app.route(

@@ -1,9 +1,15 @@
 import crypto from 'node:crypto';
+import {
+  buildContextualPrompts,
+  getCityWeather,
+  getMealSlotInIst,
+} from './context.ts';
 import { computeEtaMinutes, computeTravelMinutes, haversineKm } from './eta.ts';
 import {
   checkDishSafety,
   isRestaurantOpen,
   mergeConstraints,
+  sanitizeTextForModel,
   toSafeDishSummary,
   toSafeRestaurantSummary,
 } from './guardrails.ts';
@@ -18,12 +24,20 @@ import {
   DomainError,
   type CartLineView,
   type CartView,
+  type ContextualSuggestionResponse,
+  type FavoriteKitchenSuggestion,
+  type GroupOrderLineView,
+  type GroupOrderView,
   type OrderPreview,
   type OrderRecord,
   type SafeDishSummary,
   type SafeRestaurantSummary,
+  type StoredGroupOrder,
+  type StoredGroupOrderItem,
   type TrackedOrder,
 } from './types.ts';
+
+const GROUP_ORDER_TTL_MS = 4 * 60 * 60 * 1000; // 4 hours
 
 export interface SearchInput {
   query?: string;
@@ -621,6 +635,469 @@ export class TwiggyDomainService {
       lines,
       totalPaise,
       constraints,
+    };
+  }
+
+  async getUserFavoriteKitchens(userId: string): Promise<FavoriteKitchenSuggestion[]> {
+    const now = this.clock();
+    return this.store.withTransaction(async (tx) => {
+      const user = await tx.getUser(userId);
+      if (!user) throw new DomainError('NOT_FOUND', 'User not found', 'Log in or create an account.');
+
+      const pastOrders = (await tx.listUserOrders(userId, 20)).filter(
+        (o) => o.status !== 'CANCELLED',
+      );
+      if (pastOrders.length === 0) return [];
+
+      const constraints = mergeConstraints(user);
+      const byRest = new Map<
+        string,
+        {
+          count: number;
+          lastOrderedAt: Date;
+          dishCounts: Map<string, { count: number; lastQuantity: number; name: string }>;
+        }
+      >();
+
+      for (const order of pastOrders) {
+        let entry = byRest.get(order.restaurantId);
+        if (!entry) {
+          entry = {
+            count: 0,
+            lastOrderedAt: order.placedAt,
+            dishCounts: new Map(),
+          };
+          byRest.set(order.restaurantId, entry);
+        }
+        entry.count += 1;
+        if (order.placedAt > entry.lastOrderedAt) {
+          entry.lastOrderedAt = order.placedAt;
+        }
+        for (const line of order.linesSnapshot) {
+          const prev = entry.dishCounts.get(line.dishId);
+          if (prev) {
+            prev.count += 1;
+          } else {
+            entry.dishCounts.set(line.dishId, {
+              count: 1,
+              lastQuantity: line.quantity,
+              name: line.name,
+            });
+          }
+        }
+      }
+
+      const ranked = [...byRest.entries()]
+        .sort((a, b) => b[1].count - a[1].count || b[1].lastOrderedAt.getTime() - a[1].lastOrderedAt.getTime())
+        .slice(0, 3);
+
+      const favorites: FavoriteKitchenSuggestion[] = [];
+      for (const [restaurantId, stats] of ranked) {
+        const restaurant = await tx.getRestaurant(restaurantId);
+        if (!restaurant) continue;
+        const dishIds = [...stats.dishCounts.keys()];
+        const dishMap = new Map((await tx.listDishesByIds(dishIds)).map((d) => [d.id, d]));
+
+        const topDishes = [...stats.dishCounts.entries()]
+          .sort((a, b) => b[1].count - a[1].count)
+          .slice(0, 3)
+          .map(([dishId, info]) => {
+            const dish = dishMap.get(dishId);
+            const safety = dish ? checkDishSafety(dish, constraints) : { allowed: false };
+            return {
+              dishId,
+              dishName: sanitizeTextForModel(dish?.name ?? info.name, 80),
+              count: info.count,
+              lastQuantity: info.lastQuantity,
+              pricePaise: dish?.pricePaise ?? 0,
+              allowed: Boolean(dish && safety.allowed),
+            };
+          });
+
+        favorites.push({
+          restaurantId: restaurant.id,
+          restaurantName: sanitizeTextForModel(restaurant.name, 80),
+          openNow: isRestaurantOpen(restaurant, now),
+          orderCount: stats.count,
+          lastOrderedAt: stats.lastOrderedAt.toISOString(),
+          topDishes,
+        });
+      }
+
+      return favorites;
+    });
+  }
+
+  async getContextualSuggestions(
+    userId: string,
+    opts?: { weatherFetch?: typeof fetch; disableWeatherNetwork?: boolean },
+  ): Promise<ContextualSuggestionResponse> {
+    const now = this.clock();
+    const user = await this.store.withTransaction((tx) => tx.getUser(userId));
+    if (!user) throw new DomainError('NOT_FOUND', 'User not found', 'Log in or create an account.');
+
+    const [{ mealSlot, istTimeLabel }, weather, favorites] = await Promise.all([
+      Promise.resolve(getMealSlotInIst(now)),
+      getCityWeather(user.city, {
+        now,
+        fetchImpl: opts?.weatherFetch,
+        disableNetwork: opts?.disableWeatherNetwork,
+      }),
+      this.getUserFavoriteKitchens(userId),
+    ]);
+
+    const prompts = buildContextualPrompts({
+      mealSlot,
+      weather,
+      diet: user.diet,
+      allergens: user.allergens,
+      city: user.city,
+    });
+
+    if (favorites.length > 0 && favorites[0].topDishes.some((d) => d.allowed)) {
+      const fav = favorites[0];
+      prompts.unshift(`Order my usual from ${fav.restaurantName}`);
+    }
+
+    return {
+      mealSlot,
+      istTimeLabel,
+      weather,
+      favorites,
+      prompts: prompts.slice(0, 4),
+    };
+  }
+
+  async createGroupOrder(
+    userId: string,
+    opts: { title?: string } = {},
+  ): Promise<GroupOrderView> {
+    const now = this.clock();
+    return this.store.withTransaction(async (tx) => {
+      const user = await tx.getUser(userId);
+      if (!user) throw new DomainError('NOT_FOUND', 'User not found', 'Log in or create an account.');
+
+      const cart = await tx.getCart(userId);
+      const constraints = mergeConstraints(user, { excludeAllergens: cart.sessionAllergens });
+
+      let startingRestaurantId = cart.restaurantId;
+      if (startingRestaurantId) {
+        const r = await tx.getRestaurant(startingRestaurantId);
+        if (!r || !isRestaurantOpen(r, now)) {
+          startingRestaurantId = null;
+        }
+      }
+
+      const id = `grp_id_${crypto.randomUUID()}`;
+      const shareCode = `grp_${crypto.randomBytes(12).toString('base64url')}`;
+      const group: StoredGroupOrder = {
+        id,
+        shareCode,
+        hostUserId: user.id,
+        title: sanitizeTextForModel(opts.title?.trim() || `${user.city} Group Order`, 60),
+        city: user.city,
+        restaurantId: startingRestaurantId,
+        diet: constraints.diet,
+        allergens: [...constraints.allergens],
+        status: 'OPEN',
+        expiresAt: new Date(now.getTime() + GROUP_ORDER_TTL_MS),
+        createdAt: now,
+      };
+
+      const initialItems: StoredGroupOrderItem[] = [];
+      if (startingRestaurantId && cart.items.length > 0) {
+        const hostGuest = sanitizeTextForModel(user.name || 'Host', 30) || 'Host';
+        for (const item of cart.items) {
+          initialItems.push({
+            groupOrderId: id,
+            guestName: hostGuest,
+            dishId: item.dishId,
+            quantity: item.quantity,
+            unitPricePaise: item.unitPricePaise,
+          });
+        }
+      }
+
+      await tx.createGroupOrder(group, initialItems);
+      return this.buildGroupOrderView(tx, group, initialItems);
+    });
+  }
+
+  async getGroupOrderView(shareCode: string): Promise<GroupOrderView> {
+    return this.store.withTransaction(async (tx) => {
+      const record = await tx.getGroupOrder(shareCode);
+      if (!record) {
+        throw new DomainError('NOT_FOUND', 'Group order link not found', 'Ask the host for a fresh share link.');
+      }
+      return this.buildGroupOrderView(tx, record.group, record.items);
+    });
+  }
+
+  async getGroupOrderMenu(
+    shareCode: string,
+    opts: { query?: string; restaurantId?: string } = {},
+  ): Promise<{ group: GroupOrderView; restaurants: SearchResultRestaurant[] }> {
+    const now = this.clock();
+    return this.store.withTransaction(async (tx) => {
+      const record = await tx.getGroupOrder(shareCode);
+      if (!record) {
+        throw new DomainError('NOT_FOUND', 'Group order link not found', 'Ask the host for a fresh share link.');
+      }
+      const { group, items } = record;
+      const view = await this.buildGroupOrderView(tx, group, items);
+      const host = await tx.getUser(group.hostUserId);
+      const baseLat = host?.lat ?? 12.9716;
+      const baseLng = host?.lng ?? 77.5946;
+      const constraints = { diet: group.diet, allergens: group.allergens };
+
+      const targetRestId = group.restaurantId ?? opts.restaurantId ?? null;
+      if (targetRestId) {
+        const r = await tx.getRestaurant(targetRestId);
+        if (!r || !isRestaurantOpen(r, now)) {
+          return { group: view, restaurants: [] };
+        }
+        const rawDishes = await tx.listDishesByRestaurant(r.id);
+        const safeDishes = rawDishes
+          .filter((d) => !opts.query || d.name.toLowerCase().includes(opts.query.trim().toLowerCase()))
+          .map((d) => toSafeDishSummary(d, constraints))
+          .filter((d) => d.allowed);
+        const eta = computeEtaMinutes(15, baseLat, baseLng, r.lat, r.lng);
+        const distKm = Math.round(haversineKm(baseLat, baseLng, r.lat, r.lng) * 10) / 10;
+        return {
+          group: view,
+          restaurants: [
+            {
+              restaurant: toSafeRestaurantSummary(r, eta, now, distKm),
+              dishes: safeDishes,
+            },
+          ],
+        };
+      }
+
+      const pairs = await tx.searchCityDishes(group.city, opts.query);
+      const grouped = new Map<
+        string,
+        { restaurant: SafeRestaurantSummary; dishes: SafeDishSummary[]; rating: number }
+      >();
+      for (const { restaurant, dish } of pairs) {
+        if (!isRestaurantOpen(restaurant, now)) continue;
+        const safeDish = toSafeDishSummary(dish, constraints);
+        if (!safeDish.allowed) continue;
+        let entry = grouped.get(restaurant.id);
+        if (!entry) {
+          const eta = computeEtaMinutes(15, baseLat, baseLng, restaurant.lat, restaurant.lng);
+          const distKm = Math.round(haversineKm(baseLat, baseLng, restaurant.lat, restaurant.lng) * 10) / 10;
+          entry = {
+            restaurant: toSafeRestaurantSummary(restaurant, eta, now, distKm),
+            dishes: [],
+            rating: restaurant.rating,
+          };
+          grouped.set(restaurant.id, entry);
+        }
+        if (entry.dishes.length < 10) {
+          entry.dishes.push(safeDish);
+        }
+      }
+
+      return {
+        group: view,
+        restaurants: [...grouped.values()]
+          .sort((a, b) => b.rating - a.rating)
+          .slice(0, 10)
+          .map(({ restaurant, dishes }) => ({ restaurant, dishes })),
+      };
+    });
+  }
+
+  async addGroupOrderItem(
+    shareCode: string,
+    input: { guestName: string; dishId: string; quantity: number },
+  ): Promise<GroupOrderView> {
+    if (!Number.isInteger(input.quantity) || input.quantity < 0 || input.quantity > 50) {
+      throw new DomainError('VALIDATION_ERROR', 'Quantity must be between 0 and 50', 'Choose a valid quantity.');
+    }
+    const cleanGuest = sanitizeTextForModel(input.guestName, 40);
+    if (!cleanGuest) {
+      throw new DomainError('VALIDATION_ERROR', 'Enter your name before adding dishes', 'Provide your name.');
+    }
+
+    const now = this.clock();
+    return this.store.withTransaction(async (tx) => {
+      const record = await tx.getGroupOrder(shareCode, true);
+      if (!record) {
+        throw new DomainError('NOT_FOUND', 'Group order link not found', 'Ask the host for a fresh share link.');
+      }
+      const { group } = record;
+      if (group.status !== 'OPEN' || now.getTime() > group.expiresAt.getTime()) {
+        throw new DomainError(
+          'VALIDATION_ERROR',
+          'This group order link is closed or expired',
+          'Ask the host to share a new group link.',
+        );
+      }
+
+      if (input.quantity === 0) {
+        await tx.removeGroupOrderItem(group.id, cleanGuest, input.dishId);
+        const updated = await tx.getGroupOrder(shareCode);
+        return this.buildGroupOrderView(tx, updated!.group, updated!.items);
+      }
+
+      const dish = await tx.getDish(input.dishId);
+      if (!dish) {
+        throw new DomainError('NOT_FOUND', `Dish ${input.dishId} not found`, 'Pick a dish from the menu.');
+      }
+      const restaurant = await tx.getRestaurant(dish.restaurantId);
+      if (!restaurant || !isRestaurantOpen(restaurant, now)) {
+        throw new DomainError(
+          'RESTAURANT_CLOSED',
+          `${restaurant?.name ?? 'Kitchen'} is currently closed`,
+          'Pick an open kitchen.',
+        );
+      }
+      if (restaurant.city.toLowerCase() !== group.city.toLowerCase()) {
+        throw new DomainError(
+          'VALIDATION_ERROR',
+          `Dish is in ${restaurant.city}, outside group city ${group.city}`,
+          `Choose a kitchen in ${group.city}.`,
+        );
+      }
+      if (group.restaurantId && group.restaurantId !== dish.restaurantId) {
+        throw new DomainError(
+          'CART_CONFLICT',
+          'Group order is locked to another kitchen',
+          'Choose dishes from the active group kitchen.',
+          { currentRestaurantId: group.restaurantId, requestedRestaurantId: dish.restaurantId },
+        );
+      }
+
+      // Code-enforced safety against the host's diet and allergens
+      const safety = checkDishSafety(dish, { diet: group.diet, allergens: group.allergens });
+      if (!safety.allowed) {
+        throw new DomainError(
+          safety.blockedCode ?? 'DIET_BLOCKED',
+          `${dish.name} blocked by host Kitchen Pass: ${safety.blockedReason}`,
+          `Pick a dish allowed for ${group.diet}${group.allergens.length ? ` without ${group.allergens.join(', ')}` : ''}.`,
+        );
+      }
+
+      await tx.upsertGroupOrderItem(
+        group.id,
+        {
+          groupOrderId: group.id,
+          guestName: cleanGuest,
+          dishId: dish.id,
+          quantity: input.quantity,
+          unitPricePaise: dish.pricePaise,
+        },
+        group.restaurantId ? undefined : dish.restaurantId,
+      );
+
+      const updated = await tx.getGroupOrder(shareCode);
+      return this.buildGroupOrderView(tx, updated!.group, updated!.items);
+    });
+  }
+
+  async importGroupOrderToCart(userId: string, shareCode: string): Promise<CartView> {
+    const now = this.clock();
+    return this.store.withTransaction(async (tx) => {
+      const record = await tx.getGroupOrder(shareCode, true);
+      if (!record) {
+        throw new DomainError('NOT_FOUND', 'Group order link not found', 'Check the share code.');
+      }
+      const { group, items } = record;
+      if (group.hostUserId !== userId) {
+        throw new DomainError('FORBIDDEN', 'Only the host can import a group order', 'Ask the host to import.');
+      }
+      if (items.length === 0 || !group.restaurantId) {
+        throw new DomainError('CART_EMPTY', 'Group order has no items yet', 'Wait for friends to add dishes.');
+      }
+
+      const user = await tx.getUser(userId);
+      if (!user) throw new DomainError('NOT_FOUND', 'User not found', 'Log in again.');
+
+      const restaurant = await tx.getRestaurant(group.restaurantId);
+      if (!restaurant || !isRestaurantOpen(restaurant, now)) {
+        throw new DomainError('RESTAURANT_CLOSED', 'Group kitchen is closed now', 'Start a new order.');
+      }
+
+      const cart = await tx.getCart(userId, true);
+      const constraints = mergeConstraints(user, { excludeAllergens: [...cart.sessionAllergens, ...group.allergens] });
+      const dishMap = new Map((await tx.listDishesByIds(items.map((i) => i.dishId))).map((d) => [d.id, d]));
+
+      const mergedByDish = new Map<string, { dishId: string; quantity: number; unitPricePaise: number }>();
+      for (const item of items) {
+        const dish = dishMap.get(item.dishId);
+        if (!dish) continue;
+        const safety = checkDishSafety(dish, constraints);
+        if (!safety.allowed) {
+          throw new DomainError(
+            safety.blockedCode ?? 'DIET_BLOCKED',
+            `${dish.name} blocked by your current Kitchen Pass: ${safety.blockedReason}`,
+            'Have the guest remove the restricted dish.',
+          );
+        }
+        const prev = mergedByDish.get(dish.id);
+        mergedByDish.set(dish.id, {
+          dishId: dish.id,
+          quantity: (prev?.quantity ?? 0) + item.quantity,
+          unitPricePaise: dish.pricePaise,
+        });
+      }
+
+      const nextCart: StoredCart = {
+        userId,
+        restaurantId: group.restaurantId,
+        sessionAllergens: constraints.allergens.filter(
+          (a) => !user.allergens.map((ua) => ua.toLowerCase()).includes(a),
+        ),
+        items: [...mergedByDish.values()],
+      };
+      await tx.saveCart(nextCart);
+      await tx.invalidateUnusedConfirmations(userId, now);
+      await tx.updateGroupOrderStatus(group.id, 'IMPORTED');
+      return this.buildCartView(tx, user, nextCart);
+    });
+  }
+
+  private async buildGroupOrderView(
+    tx: DomainTx,
+    group: StoredGroupOrder,
+    items: StoredGroupOrderItem[],
+  ): Promise<GroupOrderView> {
+    const restaurant = group.restaurantId ? await tx.getRestaurant(group.restaurantId) : null;
+    const dishMap = new Map(
+      (await tx.listDishesByIds(items.map((i) => i.dishId))).map((d) => [d.id, d]),
+    );
+    let totalPaise = 0;
+    const lines: GroupOrderLineView[] = [];
+    for (const item of items) {
+      const dish = dishMap.get(item.dishId);
+      if (!dish) continue;
+      const lineTotalPaise = dish.pricePaise * item.quantity;
+      totalPaise += lineTotalPaise;
+      lines.push({
+        guestName: item.guestName,
+        dishId: dish.id,
+        dishName: dish.name,
+        quantity: item.quantity,
+        unitPricePaise: dish.pricePaise,
+        lineTotalPaise,
+        vegType: dish.vegType,
+        jainFriendly: dish.jainFriendly,
+      });
+    }
+    return {
+      shareCode: group.shareCode,
+      title: group.title,
+      city: group.city,
+      restaurantId: group.restaurantId,
+      restaurantName: restaurant ? sanitizeTextForModel(restaurant.name, 80) : null,
+      diet: group.diet,
+      allergens: [...group.allergens],
+      status: group.status,
+      expiresAt: group.expiresAt.toISOString(),
+      lines,
+      totalPaise,
     };
   }
 }

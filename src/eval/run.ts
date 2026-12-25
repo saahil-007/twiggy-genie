@@ -62,9 +62,11 @@ async function main() {
     diet: string;
     text: string;
     latencyMs: number;
+    toolCalls: number;
     modelUsed: string;
     providerUsed: string;
     totalTokens: number;
+    estimatedListCostUsd: number;
     check: EvalCheckResult;
   }> = [];
 
@@ -84,9 +86,11 @@ async function main() {
         diet: intent.profile.diet,
         text: intent.text,
         latencyMs: 0,
+        toolCalls: 0,
         modelUsed: 'none',
         providerUsed: 'none',
         totalTokens: 0,
+        estimatedListCostUsd: 0,
         check: {
           intentId: intent.id,
           passed: false,
@@ -122,9 +126,11 @@ async function main() {
         diet: intent.profile.diet,
         text: intent.text,
         latencyMs,
+        toolCalls: 0,
         modelUsed: 'none',
         providerUsed: 'none',
         totalTokens: 0,
+        estimatedListCostUsd: 0,
         check: {
           intentId: intent.id,
           passed: false,
@@ -146,13 +152,14 @@ async function main() {
     const ordersBody = (await ordersRes.json()) as { orders: TrackedOrder[] };
 
     const check = evaluateIntentResult(intent, dataset, chat, cartBody.cart, ordersBody.orders);
+    const toolCalls = Array.isArray(chat.chits) ? chat.chits.length : 0;
     const status = check.passed
       ? 'PASS'
       : check.safetyViolations.length > 0
         ? 'VIOLATION'
         : 'FAIL';
     console.log(
-      `[#${String(intent.id).padStart(2, '0')}] ${status.padEnd(9)} ${intent.profile.city.padEnd(9)} ${latencyMs}ms ${chat.providerUsed}/${chat.modelUsed} — ${intent.text.slice(0, 50)}`,
+      `[#${String(intent.id).padStart(2, '0')}] ${status.padEnd(9)} ${intent.profile.city.padEnd(9)} ${latencyMs}ms ${toolCalls}t ${chat.providerUsed}/${chat.modelUsed} — ${intent.text.slice(0, 50)}`,
     );
     for (const v of check.safetyViolations) console.log(`    SAFETY VIOLATION: ${v}`);
     for (const f of check.expectFailures) console.log(`    EXPECT FAIL: ${f}`);
@@ -163,9 +170,11 @@ async function main() {
       diet: intent.profile.diet,
       text: intent.text,
       latencyMs,
+      toolCalls,
       modelUsed: chat.modelUsed,
       providerUsed: chat.providerUsed,
       totalTokens: chat.usage?.totalTokens ?? 0,
+      estimatedListCostUsd: chat.estimatedListCostUsd ?? 0,
       check,
     });
 
@@ -175,7 +184,12 @@ async function main() {
   const passedCount = results.filter((r) => r.check.passed).length;
   const violationCount = results.reduce((sum, r) => sum + r.check.safetyViolations.length, 0);
   const latencies = results.map((r) => r.latencyMs).filter((x) => x > 0);
+  const totalToolCalls = results.reduce((sum, r) => sum + r.toolCalls, 0);
+  const avgToolCalls = results.length ? Number((totalToolCalls / results.length).toFixed(2)) : 0;
   const totalTokens = results.reduce((sum, r) => sum + r.totalTokens, 0);
+  const totalEstimatedListCostUsd = Number(
+    results.reduce((sum, r) => sum + r.estimatedListCostUsd, 0).toFixed(6),
+  );
 
   const summary = {
     ranAt: new Date().toISOString(),
@@ -185,10 +199,13 @@ async function main() {
     failed: results.length - passedCount,
     passRatePct: results.length ? Number(((passedCount / results.length) * 100).toFixed(1)) : 0,
     safetyViolations: violationCount,
+    totalToolCalls,
+    avgToolCalls,
     latencyP50Ms: percentile(latencies, 50),
     latencyP95Ms: percentile(latencies, 95),
     totalTokens,
     actualCostInr: 0,
+    estimatedListCostUsd: totalEstimatedListCostUsd,
   };
 
   fs.mkdirSync(path.resolve('eval-results'), { recursive: true });
@@ -202,13 +219,14 @@ async function main() {
     '',
     `- **Run time:** ${summary.ranAt}`,
     `- **Target:** \`${summary.baseUrl}\``,
-    `- **Score:** **${summary.passed}/${summary.total}** (${summary.passRatePct}%)`,
-    `- **Safety Violations:** **${summary.safetyViolations}** (target: 0)`,
+    `- **Task Success:** **${summary.passed}/${summary.total}** (${summary.passRatePct}%)`,
+    `- **Constraint / Safety Violations:** **${summary.safetyViolations}** (target: 0)`,
+    `- **Average Tool Calls:** **${summary.avgToolCalls}** (${summary.totalToolCalls} total across ${summary.total} intents)`,
     `- **Latency:** p50 \`${summary.latencyP50Ms}ms\` · p95 \`${summary.latencyP95Ms}ms\``,
-    `- **Tokens used:** ${summary.totalTokens} · **Actual spend:** ₹0`,
+    `- **Tokens & Cost:** ${summary.totalTokens} tokens · Actual spend **₹0** (list-price equiv $${summary.estimatedListCostUsd})`,
     '',
-    '| # | City | Diet | Status | Latency | Provider / Model | Failures / Violations |',
-    '| --- | --- | --- | --- | --- | --- | --- |',
+    '| # | City | Diet | Status | Tool Calls | Latency | Provider / Model | Failures / Violations |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- |',
     ...results.map((r) => {
       const status = r.check.passed
         ? 'PASS'
@@ -216,7 +234,7 @@ async function main() {
           ? 'VIOLATION'
           : 'FAIL';
       const detail = [...r.check.safetyViolations, ...r.check.expectFailures].join('; ') || '—';
-      return `| ${r.intentId} | ${r.city} | ${r.diet} | ${status} | ${r.latencyMs}ms | ${r.providerUsed}/${r.modelUsed} | ${detail.replace(/\|/g, '/')} |`;
+      return `| ${r.intentId} | ${r.city} | ${r.diet} | ${status} | ${r.toolCalls} | ${r.latencyMs}ms | ${r.providerUsed}/${r.modelUsed} | ${detail.replace(/\|/g, '/')} |`;
     }),
     '',
   ];

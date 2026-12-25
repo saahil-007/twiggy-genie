@@ -1,8 +1,10 @@
 import type {
   CartView,
   City,
+  ContextualSuggestionResponse,
   Diet,
   GenieChatResponse,
+  GroupOrderView,
   McpTokenSummary,
   OrderPreview,
   SafeDishSummary,
@@ -254,6 +256,49 @@ export const api = {
     return request<GenieChatResponse>('/api/chat', {
       method: 'POST',
       body: JSON.stringify(input),
+    });
+  },
+
+  getSuggestions() {
+    return request<ContextualSuggestionResponse>('/api/suggestions');
+  },
+
+  createGroupOrder(title?: string) {
+    return request<{ group: GroupOrderView }>('/api/group-orders', {
+      method: 'POST',
+      body: JSON.stringify(title ? { title } : {}),
+    });
+  },
+
+  getGroupOrder(code: string) {
+    return request<{ group: GroupOrderView }>(`/api/group-orders/${encodeURIComponent(code)}`);
+  },
+
+  getGroupOrderMenu(code: string, query?: string) {
+    const qs = new URLSearchParams();
+    if (query) qs.set('query', query);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<{ group: GroupOrderView; restaurants: SearchResultRestaurant[] }>(
+      `/api/group-orders/${encodeURIComponent(code)}/menu${suffix}`,
+    );
+  },
+
+  addGroupOrderItem(
+    code: string,
+    input: { guestName: string; dishId: string; quantity: number },
+  ) {
+    return request<{ group: GroupOrderView }>(
+      `/api/group-orders/${encodeURIComponent(code)}/items`,
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      },
+    );
+  },
+
+  importGroupOrder(code: string) {
+    return request<{ cart: CartView }>(`/api/group-orders/${encodeURIComponent(code)}/import`, {
+      method: 'POST',
     });
   },
 };

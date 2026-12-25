@@ -1,4 +1,5 @@
-import { Minus, Plus } from 'lucide-react';
+import { useState } from 'react';
+import { Check, Copy, ExternalLink, Minus, Plus, Users } from 'lucide-react';
 import { formatRupees } from '../api.ts';
 import type { CartView } from '../types.ts';
 
@@ -9,6 +10,11 @@ interface TicketProps {
   onPreview: () => void;
   busy?: boolean;
   hasActivePreview?: boolean;
+  groupShareCode?: string | null;
+  groupBusy?: boolean;
+  onCreateGroup?: () => void;
+  onImportGroup?: () => void;
+  onOpenGroup?: () => void;
 }
 
 export function Ticket({
@@ -18,7 +24,14 @@ export function Ticket({
   onPreview,
   busy,
   hasActivePreview,
+  groupShareCode,
+  groupBusy,
+  onCreateGroup,
+  onImportGroup,
+  onOpenGroup,
 }: TicketProps) {
+  const [copiedGroup, setCopiedGroup] = useState(false);
+
   const rulesParts: string[] = [cart.constraints.diet.toUpperCase()];
   if (cart.constraints.allergens.length > 0) {
     rulesParts.push(`NO ${cart.constraints.allergens.map((a) => a.toUpperCase()).join(', ')}`);
@@ -26,6 +39,21 @@ export function Ticket({
   if (maxPriceRupees) {
     rulesParts.push(`UNDER ₹${Math.round(maxPriceRupees)}`);
   }
+
+  const sharePath = groupShareCode ? `/group/${groupShareCode}` : null;
+  const fullShareUrl =
+    sharePath && typeof window !== 'undefined' ? `${window.location.origin}${sharePath}` : sharePath;
+
+  const copyShareUrl = async () => {
+    if (!fullShareUrl) return;
+    try {
+      await navigator.clipboard.writeText(fullShareUrl);
+      setCopiedGroup(true);
+      window.setTimeout(() => setCopiedGroup(false), 1800);
+    } catch {
+      // Clipboard blocked in non-HTTPS test context
+    }
+  };
 
   return (
     <section aria-label="Cart ticket" className="w-full">
@@ -126,6 +154,69 @@ export function Ticket({
               >
                 {busy ? 'Preparing preview…' : 'Preview order'}
               </button>
+            )}
+          </div>
+        )}
+
+        {(onCreateGroup || groupShareCode) && (
+          <div className="mt-4 border-t border-[var(--paper-rule)] pt-3">
+            {!groupShareCode ? (
+              <button
+                type="button"
+                disabled={groupBusy || busy}
+                onClick={onCreateGroup}
+                className="w-full min-h-[40px] border border-[var(--ink)] bg-[var(--paper)] px-3 py-1.5 text-xs font-semibold text-[var(--ink)] hover:bg-[var(--steel)] flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Users className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{groupBusy ? 'Creating group link…' : 'Start group order link'}</span>
+              </button>
+            ) : (
+              <div className="space-y-2">
+                <p className="font-mono-pass text-[11px] font-semibold text-[var(--ink-muted)]">
+                  GROUP LINK ACTIVE · SAME DIET & ALLERGEN RULES APPLY
+                </p>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    readOnly
+                    value={fullShareUrl ?? ''}
+                    aria-label="Shareable group order link"
+                    className="flex-1 min-w-0 min-h-[34px] border border-[var(--steel-line)] bg-[var(--steel)] px-2 font-mono-pass text-[11px] text-[var(--ink)]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void copyShareUrl()}
+                    aria-label="Copy group order link"
+                    className="min-h-[34px] border border-[var(--ink)] px-2.5 text-xs font-semibold text-[var(--ink)] cursor-pointer flex items-center gap-1"
+                  >
+                    {copiedGroup ? (
+                      <Check className="h-3.5 w-3.5 text-[var(--leaf)]" aria-hidden="true" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                  </button>
+                  {onOpenGroup && (
+                    <button
+                      type="button"
+                      onClick={onOpenGroup}
+                      aria-label="Open group order page"
+                      className="min-h-[34px] border border-[var(--ink)] px-2.5 text-xs font-semibold text-[var(--ink)] cursor-pointer flex items-center gap-1"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+                {onImportGroup && (
+                  <button
+                    type="button"
+                    disabled={groupBusy || busy}
+                    onClick={onImportGroup}
+                    className="w-full min-h-[38px] bg-[var(--ink)] px-3 py-1.5 text-xs font-semibold text-[var(--paper)] hover:opacity-90 cursor-pointer"
+                  >
+                    {groupBusy ? 'Syncing…' : 'Sync friends’ items to my ticket'}
+                  </button>
+                )}
+              </div>
             )}
           </div>
         )}

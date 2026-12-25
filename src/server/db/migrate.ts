@@ -155,4 +155,34 @@ export async function ensureSchema(sql: postgres.Sql): Promise<void> {
     )
   `;
   await sql`CREATE UNIQUE INDEX IF NOT EXISTS order_events_order_status_uniq ON order_events (order_id, status)`;
+
+  await sql`
+    CREATE TABLE IF NOT EXISTS group_orders (
+      id TEXT PRIMARY KEY,
+      share_code TEXT NOT NULL UNIQUE,
+      host_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      title TEXT NOT NULL DEFAULT 'Table Group Order',
+      city TEXT NOT NULL,
+      restaurant_id TEXT REFERENCES restaurants(id) ON DELETE SET NULL,
+      diet TEXT NOT NULL,
+      allergens JSONB NOT NULL DEFAULT '[]'::jsonb,
+      status TEXT NOT NULL DEFAULT 'OPEN',
+      expires_at TIMESTAMPTZ NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `;
+  await sql`CREATE INDEX IF NOT EXISTS group_orders_host_idx ON group_orders (host_user_id)`;
+
+  await sql`
+    CREATE TABLE IF NOT EXISTS group_order_items (
+      id SERIAL PRIMARY KEY,
+      group_order_id TEXT NOT NULL REFERENCES group_orders(id) ON DELETE CASCADE,
+      guest_name TEXT NOT NULL,
+      dish_id TEXT NOT NULL REFERENCES dishes(id) ON DELETE CASCADE,
+      quantity INTEGER NOT NULL,
+      unit_price_paise INTEGER NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `;
+  await sql`CREATE UNIQUE INDEX IF NOT EXISTS group_order_items_guest_dish_uniq ON group_order_items (group_order_id, guest_name, dish_id)`;
 }

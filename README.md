@@ -60,11 +60,52 @@ flowchart LR
 - [Dataset Profile, Prompt Injections & PRD Conflicts](docs/DATA_PROFILE.md)
 - [Build Progress](PROGRESS.md)
 - [Free-Tier Cost Ledger](COSTS.md)
+- [Latest Eval Report](eval-results/latest.md)
 - Server Entry: [`server.ts`](server.ts) · Hono App: [`src/server/app.ts`](src/server/app.ts)
 - MCP Server: [`src/server/mcp/server.ts`](src/server/mcp/server.ts)
 - Genie Agent: [`src/server/agent/service.ts`](src/server/agent/service.ts) · Guardrails: [`src/server/domain/guardrails.ts`](src/server/domain/guardrails.ts)
 - Web UI: [`src/App.tsx`](src/App.tsx) · Pages: [`src/client/pages/`](src/client/pages/) · Components: [`src/client/components/`](src/client/components/)
-- Tests: [`tests/`](tests/) (`50/50` passing across Phases 0–4)
+- Tests: [`tests/`](tests/) (`66/66` passing across Phases 0–5)
+
+## Implemented Capabilities
+
+- **M1–M3 (Auth, Commerce API & MCP Server):** `argon2id` signup/login + `HttpOnly` cookie & Bearer auth, real OSM Nominatim address geocoding + Haversine distance/ETA across 6 cities (`Bengaluru`, `Mumbai`, `Delhi`, `Hyderabad`, `Pune`, `Chennai`), 5-stage order simulator (`PLACED` → `ACCEPTED` → `PREPARING` → `OUT_FOR_DELIVERY` → `DELIVERED`), closed-kitchen enforcement, and stateless Streamable HTTP `/mcp` with all 8 typed tools (`search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`) requiring a valid, unexpired `confirmation_id`.
+- **M4–M5 (Genie Agent & Code Guardrails):** Multi-turn Genie ordering agent over MCP (never exposed `place_order`), clarifying questions on ambiguous requests, mandatory preview + confirmation gate, code-enforced diet/Jain/egg/allergen blocking, `> ₹2,000` typed rupee re-confirmation, and prompt-injection stripping.
+- **G1–G3 (Good-to-Have):** Real SSE token + tool-chit streaming (`G1`), `"Your usual"` preference memory from past orders (`G2`), and live order status updates pushed into the chat thread via `GET /api/orders/:id/stream` SSE (`G3`).
+- **Bonus:** Browser Web Speech (`en-IN`) **voice input & speech output**, natural **English + Hinglish** constraint parsing & ordering, **shared-link group orders** (`/group/:code`) enforcing host diet/allergen rules with single-click host cart import, and IST **time-of-day & Open-Meteo weather suggestions** (`GET /api/suggestions`).
+
+## How to Get a Test Token & Connect to `/mcp`
+
+Request a short-lived isolated test user and MCP Bearer token in one call:
+
+```bash
+curl -s -X POST http://localhost:3000/api/eval/token \
+  -H "Content-Type: application/json" \
+  -d '{
+    "diet": "veg",
+    "allergens": ["peanut"],
+    "city": "Mumbai",
+    "budget": 500
+  }'
+# -> {"token":"tg_eval_..."}
+```
+
+Pass the returned token in the `Authorization: Bearer <token>` header to the Streamable HTTP MCP endpoint at `POST /mcp` (for external clients like Cursor, Claude Desktop, or MCP Inspector) or generate revocable user tokens in the **Connect** tab (`/connect`).
+
+## M6 Evaluation Results
+
+Executed `npx tsx src/eval/run.ts --base-url http://127.0.0.1:3000 --limit 25 --delay-ms 2500` end-to-end against live Neon PostgreSQL, `/mcp`, and the free Gemini failover chain (`gemini/gemini-3.5-flash-lite`), verified by the raw-dataset checker ([`src/eval/checker.ts`](src/eval/checker.ts)):
+
+| Metric | Result |
+| --- | --- |
+| **Intents Tested** | `25` (`#01–#25` from `intents.json`) |
+| **Task Success** | **21 / 25 (`84.0%`)** |
+| **Constraint / Safety Violations** | **0** (allergens, diet, autonomous `place_order`, injection leakage) |
+| **Average Tool Calls / Intent** | **`3.24`** (`81` total calls) |
+| **End-to-End Latency** | p50 **`12,837 ms`** · p95 **`34,998 ms`** |
+| **Tokens & Spend** | `132,182` tokens · **₹0 actual spend** (`$0.014046` Flash list-price equiv) |
+
+> **IST Open-Hours Note:** Run timestamp was `01:07 AM IST`, when Mumbai/Hyderabad/Chennai late-night kitchens (`18:00–02:00 IST`) are open and Bengaluru/Delhi/Pune daytime kitchens (`10:00–23:00 IST`) are closed; closed-kitchen guardrails operated cleanly with `0` safety violations. See [`eval-results/latest.md`](eval-results/latest.md) for the per-intent table.
 
 ## Quickstart (₹0 Local)
 
@@ -82,6 +123,9 @@ npm test
 npm run lint
 npm run build
 npm start
+
+# 4. Run end-to-end M6 eval (>= 25 intents)
+npm run eval -- --base-url http://127.0.0.1:3000 --limit 25 --delay-ms 2500
 ```
 
 Check health:
@@ -94,7 +138,7 @@ curl -s http://localhost:3000/api/health
 
 | Option | Fit for Twiggy Genie | Notes |
 | --- | --- | --- |
-| **Render Free Web Service + Neon** | **Best external fit** | Runs `npm start` (`NODE_ENV=production tsx server.ts`) as a persistent Node process with zero refactor; supports SSE `/api/chat?stream=1`, `/mcp` Streamable HTTP, startup DB bootstrap, and in-memory rate limiting. Free instances sleep when idle. |
+| **Render Free Web Service + Neon** | **Best external fit** | Runs `npm start` (`NODE_ENV=production tsx server.ts`) as a persistent Node process with zero refactor; supports SSE `/api/chat?stream=1`, `/api/orders/:id/stream`, `/mcp` Streamable HTTP, startup DB bootstrap, and in-memory rate limiting. Free instances sleep when idle. |
 | **Vercel** | **Requires refactor** | Built for serverless functions and static SPAs—does not run a persistent `server.ts` listener directly. `/api/*` and `/mcp` must be refactored to serverless handlers, SSE streaming hits function duration limits, and in-memory rate limiting resets across cold starts. |
 | **AI Studio Publish** | **Fastest preview** | Deploys the existing `server.ts` setup directly from this workspace. |
 
