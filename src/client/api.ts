@@ -12,7 +12,7 @@ import type {
   UserProfile,
 } from './types.ts';
 
-const TOKEN_STORAGE_KEY = 'twiggy_genie_session_token';
+let inMemorySessionToken: string | null = null;
 
 export class ApiError extends Error {
   readonly status: number;
@@ -36,23 +36,11 @@ export class ApiError extends Error {
 }
 
 export function getStoredToken(): string | null {
-  try {
-    return window.localStorage.getItem(TOKEN_STORAGE_KEY);
-  } catch {
-    return null;
-  }
+  return inMemorySessionToken;
 }
 
 export function setStoredToken(token: string | null): void {
-  try {
-    if (token) {
-      window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
-    } else {
-      window.localStorage.removeItem(TOKEN_STORAGE_KEY);
-    }
-  } catch {
-    // Ignore storage unavailability
-  }
+  inMemorySessionToken = token;
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -64,17 +52,26 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (init.body && !headers.has('content-type')) {
     headers.set('content-type', 'application/json');
   }
+  if (!headers.has('x-requested-with')) {
+    headers.set('x-requested-with', 'TwiggyPass');
+  }
 
   const res = await fetch(path, { ...init, headers, credentials: 'same-origin' });
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
 
   if (!res.ok) {
     const err = (data.error as Record<string, unknown> | undefined) ?? {};
+    const nextStep =
+      typeof err.nextStep === 'string'
+        ? err.nextStep
+        : typeof err.next_step === 'string'
+          ? err.next_step
+          : undefined;
     throw new ApiError(
       res.status,
       String(err.code ?? 'HTTP_ERROR'),
       String(err.message ?? `Request failed (${res.status})`),
-      typeof err.next_step === 'string' ? err.next_step : undefined,
+      nextStep,
       err.details as Record<string, unknown> | undefined,
     );
   }
@@ -111,6 +108,10 @@ export const api = {
 
   logout() {
     return request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' });
+  },
+
+  getSession() {
+    return request<{ authenticated: boolean; user: UserProfile | null }>('/api/auth/session');
   },
 
   getProfile() {
@@ -151,6 +152,7 @@ export const api = {
     excludeAllergens?: string[];
     limit?: number;
     sort?: 'rating' | 'distance';
+    includeClosed?: boolean;
   }) {
     const qs = new URLSearchParams();
     if (params.query) qs.set('query', params.query);
@@ -162,6 +164,7 @@ export const api = {
     if (params.excludeAllergens?.length) qs.set('exclude_allergens', params.excludeAllergens.join(','));
     if (params.limit) qs.set('limit', String(params.limit));
     if (params.sort) qs.set('sort', params.sort);
+    if (params.includeClosed) qs.set('include_closed', 'true');
     return request<{ restaurants: SearchResultRestaurant[] }>(`/api/restaurants?${qs.toString()}`);
   },
 

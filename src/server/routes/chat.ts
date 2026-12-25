@@ -46,38 +46,50 @@ export function createChatRoutes(deps: {
       return c.json({ error: { code: 'NOT_FOUND', message: 'User not found' } }, 404);
     }
 
+    const wantsStream =
+      c.req.query('stream') === '1' ||
+      (c.req.header('accept') ?? '').includes('text/event-stream');
+
+    if (wantsStream) {
+      const encoder = new TextEncoder();
+      const stream = new ReadableStream({
+        async start(controller) {
+          const sendEvent = (event: string, data: unknown) => {
+            controller.enqueue(
+              encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`),
+            );
+          };
+          try {
+            const response = await deps.genie.runTurn(user, rawToken, parsed.data, {
+              onChit: (chit) => sendEvent('chit', chit),
+            });
+            sendEvent('done', response);
+          } catch (err) {
+            const message = err instanceof Error ? err.message : 'Unable to complete chat turn';
+            sendEvent('error', {
+              error: {
+                code: 'CHAT_ERROR',
+                message,
+                nextStep: 'Please retry your message or browse kitchens directly.',
+              },
+            });
+          } finally {
+            controller.close();
+          }
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: {
+          'content-type': 'text/event-stream; charset=utf-8',
+          'cache-control': 'no-cache, no-transform',
+          'x-accel-buffering': 'no',
+        },
+      });
+    }
+
     try {
       const response = await deps.genie.runTurn(user, rawToken, parsed.data);
-
-      // Optional SSE streaming trace mode (G1) when client sets Accept: text/event-stream or ?stream=1
-      const wantsStream =
-        c.req.query('stream') === '1' ||
-        (c.req.header('accept') ?? '').includes('text/event-stream');
-      if (wantsStream) {
-        const encoder = new TextEncoder();
-        const stream = new ReadableStream({
-          start(controller) {
-            const sendEvent = (event: string, data: unknown) => {
-              controller.enqueue(
-                encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`),
-              );
-            };
-            for (const chit of response.chits) {
-              sendEvent('chit', chit);
-            }
-            sendEvent('done', response);
-            controller.close();
-          },
-        });
-        return new Response(stream, {
-          status: 200,
-          headers: {
-            'content-type': 'text/event-stream; charset=utf-8',
-            'cache-control': 'no-cache',
-          },
-        });
-      }
-
       return c.json(response, 200);
     } catch (err) {
       return handleRouteError(c, err);

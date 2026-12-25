@@ -24,6 +24,9 @@ export interface AppDeps {
   clock?: () => Date;
   simSpeed?: number;
   evalRateLimiter?: SlidingWindowRateLimiter;
+  authRateLimiter?: SlidingWindowRateLimiter;
+  geocodeRateLimiter?: SlidingWindowRateLimiter;
+  geocodeFetch?: typeof fetch;
   genieModels?: ModelCandidate[];
   mcpUrl?: string;
 }
@@ -33,6 +36,26 @@ export function createApp(deps: AppDeps = {}) {
   const checkDb = deps.checkDb ?? (() => checkDbHealth());
   const dataDir = deps.dataDir ?? process.env.DATA_DIR ?? 'data/twiggy_genie_v1';
   const sql = getSql();
+
+  app.use('*', async (c, next) => {
+    await next();
+    c.header('X-Content-Type-Options', 'nosniff');
+    c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
+    c.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=(self)');
+  });
+
+  app.onError((err, c) => {
+    console.error('Unhandled server error:', err instanceof Error ? err.message : err);
+    return c.json(
+      {
+        error: {
+          code: 'INTERNAL_ERROR',
+          message: 'Unexpected server error. Please try again.',
+        },
+      },
+      500,
+    );
+  });
 
   const getSeedCounts =
     deps.getSeedCounts ??
@@ -78,7 +101,13 @@ export function createApp(deps: AppDeps = {}) {
     });
   });
 
-  app.route('/', createGeocodeRoutes());
+  app.route(
+    '/',
+    createGeocodeRoutes({
+      fetchImpl: deps.geocodeFetch,
+      rateLimiter: deps.geocodeRateLimiter,
+    }),
+  );
 
   const authStore = deps.authStore ?? (sql ? new PostgresAuthStore(sql) : null);
   const domainStore = deps.domainStore ?? (sql ? new PostgresDomainStore(sql) : null);
@@ -101,6 +130,7 @@ export function createApp(deps: AppDeps = {}) {
       createAuthRoutes({
         authStore,
         evalRateLimiter: deps.evalRateLimiter,
+        authRateLimiter: deps.authRateLimiter,
         clock: deps.clock,
       }),
     );

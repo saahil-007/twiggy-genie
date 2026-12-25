@@ -40,7 +40,7 @@ export interface DomainTx {
   listDishesByIds(dishIds: string[]): Promise<DishRecord[]>;
   searchCityDishes(city: string, query?: string): Promise<Array<{ restaurant: RestaurantRecord; dish: DishRecord }>>;
 
-  getCart(userId: string): Promise<StoredCart>;
+  getCart(userId: string, lock?: boolean): Promise<StoredCart>;
   saveCart(cart: StoredCart): Promise<void>;
   clearCart(userId: string): Promise<void>;
 

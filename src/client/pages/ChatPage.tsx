@@ -30,6 +30,7 @@ interface CounterMessage {
   id: string;
   role: 'user' | 'assistant';
   text: string;
+  failed?: boolean;
   options?: GenieOption[];
   blockedHolds?: BlockedHold[];
 }
@@ -61,6 +62,7 @@ async function sendChatTurn(
   const headers: Record<string, string> = {
     'content-type': 'application/json',
     accept: 'text/event-stream',
+    'x-requested-with': 'TwiggyPass',
   };
   if (token) {
     headers.authorization = `Bearer ${token}`;
@@ -76,13 +78,19 @@ async function sendChatTurn(
   const contentType = res.headers.get('content-type') ?? '';
   if (!res.ok) {
     const errBody = (await res.json().catch(() => ({}))) as {
-      error?: { code?: string; message?: string; next_step?: string; details?: Record<string, unknown> };
+      error?: {
+        code?: string;
+        message?: string;
+        nextStep?: string;
+        next_step?: string;
+        details?: Record<string, unknown>;
+      };
     };
     throw new ApiError(
       res.status,
       errBody.error?.code ?? 'CHAT_ERROR',
       errBody.error?.message ?? `Chat failed (${res.status})`,
-      errBody.error?.next_step,
+      errBody.error?.nextStep ?? errBody.error?.next_step,
       errBody.error?.details,
     );
   }
@@ -116,6 +124,16 @@ async function sendChatTurn(
         const parsed = JSON.parse(dataRaw) as unknown;
         if (eventName === 'chit') {
           onChit(parsed as ToolChit);
+        } else if (eventName === 'error') {
+          const errPayload = parsed as {
+            error?: { code?: string; message?: string; nextStep?: string; next_step?: string };
+          };
+          throw new ApiError(
+            500,
+            errPayload.error?.code ?? 'CHAT_ERROR',
+            errPayload.error?.message ?? 'Genie encountered an error.',
+            errPayload.error?.nextStep ?? errPayload.error?.next_step,
+          );
         } else if (eventName === 'done') {
           finalResponse = parsed as GenieChatResponse;
         }
@@ -165,6 +183,7 @@ export function ChatPage({ user, onNavigate }: ChatPageProps) {
   const [browseOpen, setBrowseOpen] = useState(false);
   const [browseQuery, setBrowseQuery] = useState('');
   const [browseSort, setBrowseSort] = useState<'distance' | 'rating'>('distance');
+  const [includeClosed, setIncludeClosed] = useState(false);
   const [browseBusy, setBrowseBusy] = useState(false);
   const [kitchens, setKitchens] = useState<SearchResultRestaurant[]>([]);
   const [selectedMenu, setSelectedMenu] = useState<{
@@ -183,8 +202,24 @@ export function ChatPage({ user, onNavigate }: ChatPageProps) {
   const loadCart = useCallback(async () => {
     if (!user) return;
     try {
-      const res = await api.getCart();
-      setCart(res.cart);
+      const [cartRes, ordersRes] = await Promise.all([
+        api.getCart(),
+        api.listOrders().catch(() => ({ orders: [] as TrackedOrder[] })),
+      ]);
+      setCart(cartRes.cart);
+      const userAllergenSet = new Set(user.allergens.map((a) => a.toLowerCase()));
+      const extraSessionAllergens = cartRes.cart.constraints.allergens.filter(
+        (a) => !userAllergenSet.has(a.toLowerCase()),
+      );
+      if (extraSessionAllergens.length > 0) {
+        setSessionAllergens(extraSessionAllergens);
+      }
+      const activeOrder = ordersRes.orders.find(
+        (o) => o.status !== 'DELIVERED' && o.status !== 'CANCELLED',
+      );
+      if (activeOrder) {
+        setPlacedOrder(activeOrder);
+      }
     } catch {
       // Initial cart fetch error will be surfaced on next interaction
     }
@@ -321,10 +356,16 @@ export function ChatPage({ user, onNavigate }: ChatPageProps) {
       };
       setMessages((prev) => [...prev, assistantMsg]);
     } catch (err) {
+      setMessages((prev) =>
+        prev.map((m) => (m.id === userMsg.id ? { ...m, failed: true } : m)),
+      );
       const message = err instanceof ApiError ? err.message : 'Unable to reach Genie right now.';
       setActionError({
         message,
-        nextStep: 'You can still browse open kitchens and build your ticket directly.',
+        nextStep:
+          err instanceof ApiError && err.nextStep
+            ? err.nextStep
+            : 'You can retry your message or browse open kitchens directly.',
       });
     } finally {
       setPendingChitLabel(null);
@@ -352,7 +393,7 @@ export function ChatPage({ user, onNavigate }: ChatPageProps) {
       } else if (
         err instanceof ApiError &&
         (err.code === 'ALLERGEN_BLOCKED' ||
-          err.code === 'DIET_VIOLATION' ||
+          err.code === 'DIET_BLOCKED' ||
           err.code === 'RESTAURANT_CLOSED')
       ) {
         setHoldNotice({
@@ -405,7 +446,12 @@ export function ChatPage({ user, onNavigate }: ChatPageProps) {
       setPendingConfirmationId(res.preview.confirmationId);
       setAwaitingAmountConfirmation(res.preview.requiresAmountConfirmation);
     } catch (err) {
-      if (err instanceof ApiError && (err.code === 'ALLERGEN_BLOCKED' || err.code === 'DIET_VIOLATION' || err.code === 'RESTAURANT_CLOSED')) {
+      if (
+        err instanceof ApiError &&
+        (err.code === 'ALLERGEN_BLOCKED' ||
+          err.code === 'DIET_BLOCKED' ||
+          err.code === 'RESTAURANT_CLOSED')
+      ) {
         setHoldNotice({
           code: err.code,
           reason: err.message,
@@ -436,7 +482,7 @@ export function ChatPage({ user, onNavigate }: ChatPageProps) {
       const updatedCart = await api.getCart();
       setCart(updatedCart.cart);
     } catch (err) {
-      if (err instanceof ApiError && err.code === 'CONFIRMATION_EXPIRED') {
+      if (err instanceof ApiError && err.code === 'CONFIRMATION_INVALID') {
         invalidatePreview();
       }
       setActionError({
@@ -475,9 +521,14 @@ export function ChatPage({ user, onNavigate }: ChatPageProps) {
     }
   };
 
-  const handleBrowseSearch = async (e?: React.FormEvent, sortOverride?: 'distance' | 'rating') => {
+  const handleBrowseSearch = async (
+    e?: React.FormEvent,
+    sortOverride?: 'distance' | 'rating',
+    includeClosedOverride?: boolean,
+  ) => {
     if (e) e.preventDefault();
     const activeSort = sortOverride ?? browseSort;
+    const activeIncludeClosed = includeClosedOverride ?? includeClosed;
     setBrowseBusy(true);
     setActionError(null);
     try {
@@ -486,6 +537,7 @@ export function ChatPage({ user, onNavigate }: ChatPageProps) {
         excludeAllergens: sessionAllergens,
         limit: 12,
         sort: activeSort,
+        includeClosed: activeIncludeClosed,
       });
       setKitchens(res.restaurants);
       setSelectedMenu(null);
@@ -702,6 +754,11 @@ export function ChatPage({ user, onNavigate }: ChatPageProps) {
                             <span className="font-mono-pass font-normal text-[var(--ink-muted)]">
                               ★ {entry.restaurant.rating.toFixed(1)}
                             </span>
+                            {!entry.restaurant.openNow && (
+                              <span className="ml-2 font-mono-pass text-[11px] font-semibold text-[var(--chilli)]">
+                                CLOSED NOW
+                              </span>
+                            )}
                           </p>
                           <p className="font-mono-pass text-[var(--ink-muted)]">
                             {entry.restaurant.cuisine}
@@ -723,8 +780,22 @@ export function ChatPage({ user, onNavigate }: ChatPageProps) {
                       </li>
                     ))}
                     {!browseBusy && kitchens.length === 0 && (
-                      <li className="py-3 text-xs text-[var(--ink-muted)]">
-                        No open kitchens matched right now.
+                      <li className="py-3 text-xs text-[var(--ink-muted)] space-y-2">
+                        <p>
+                          No kitchens in {user.city} are open right now (most close after 23:00 IST; Mumbai, Hyderabad, and Chennai also have late-night 18:00–02:00 kitchens).
+                        </p>
+                        {!includeClosed && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIncludeClosed(true);
+                              void handleBrowseSearch(undefined, undefined, true);
+                            }}
+                            className="min-h-[34px] border border-[var(--ink)] px-3 py-1 font-semibold text-[var(--ink)] hover:bg-[var(--steel)] cursor-pointer"
+                          >
+                            Show closed kitchens anyway
+                          </button>
+                        )}
                       </li>
                     )}
                   </ul>
@@ -760,9 +831,29 @@ export function ChatPage({ user, onNavigate }: ChatPageProps) {
               {messages.map((msg, idx) =>
                 msg.role === 'user' ? (
                   <div key={msg.id} className="text-right">
-                    <p className="inline-block max-w-xl text-base font-semibold text-[var(--ink)]">
+                    <p
+                      className={`inline-block max-w-xl text-base font-semibold ${
+                        msg.failed ? 'text-[var(--chilli)]' : 'text-[var(--ink)]'
+                      }`}
+                    >
                       {msg.text}
                     </p>
+                    {msg.failed && (
+                      <div className="mt-1 flex justify-end gap-2 text-[11px] font-mono-pass">
+                        <span className="text-[var(--chilli)]">Not delivered</span>
+                        <button
+                          type="button"
+                          disabled={busyChat}
+                          onClick={() => {
+                            setMessages((prev) => prev.filter((m) => m.id !== msg.id));
+                            void handleSend(msg.text);
+                          }}
+                          className="underline text-[var(--ink)] cursor-pointer"
+                        >
+                          Retry
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div

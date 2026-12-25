@@ -70,6 +70,7 @@ export function createTwiggyMcpServer(userId: string, domain: TwiggyDomainServic
         spice: z.number().int().min(0).max(5).optional().describe('Minimum spice level (0 to 5)'),
         exclude_allergens: z.array(z.string()).optional().describe('Additional allergens to exclude'),
         limit: z.number().int().min(1).max(25).optional().describe('Max restaurants to return'),
+        sort: z.enum(['rating', 'distance']).optional().describe('Sort kitchens by rating or distance'),
       }),
       annotations: {
         title: 'Search Restaurants',
@@ -91,6 +92,7 @@ export function createTwiggyMcpServer(userId: string, domain: TwiggyDomainServic
           spice: args.spice,
           excludeAllergens: args.exclude_allergens,
           limit: args.limit,
+          sort: args.sort,
         });
 
         return okResult({
@@ -104,6 +106,7 @@ export function createTwiggyMcpServer(userId: string, domain: TwiggyDomainServic
             open_now: entry.restaurant.openNow,
             price_band: entry.restaurant.priceBand,
             eta_minutes: entry.restaurant.etaMinutes,
+            ...(entry.restaurant.distanceKm !== undefined ? { distance_km: entry.restaurant.distanceKm } : {}),
             dishes: entry.dishes.map((d) => ({
               id: d.id,
               name: d.name,
@@ -156,6 +159,7 @@ export function createTwiggyMcpServer(userId: string, domain: TwiggyDomainServic
             open_now: menu.restaurant.openNow,
             price_band: menu.restaurant.priceBand,
             eta_minutes: menu.restaurant.etaMinutes,
+            ...(menu.restaurant.distanceKm !== undefined ? { distance_km: menu.restaurant.distanceKm } : {}),
           },
           dishes: menu.dishes.map((d) => ({
             id: d.id,

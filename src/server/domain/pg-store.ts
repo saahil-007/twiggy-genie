@@ -110,6 +110,12 @@ export class PostgresDomainStore implements DomainStore {
 
         searchCityDishes: async (city, query) => {
           const trimmed = query?.trim();
+          const tokens = trimmed
+            ? trimmed
+                .toLowerCase()
+                .split(/\s+/)
+                .filter((t) => t.length >= 2)
+            : [];
           const rows = trimmed
             ? await q`
                 SELECT
@@ -130,6 +136,17 @@ export class PostgresDomainStore implements DomainStore {
                     OR r.cuisine ILIKE ${'%' + trimmed + '%'}
                     OR similarity(d.name, ${trimmed}) > 0.25
                     OR similarity(r.name, ${trimmed}) > 0.25
+                    OR (
+                      ${tokens.length > 1}
+                      AND NOT EXISTS (
+                        SELECT 1 FROM unnest(${tokens}::text[]) AS tok(w)
+                        WHERE NOT (
+                          d.name ILIKE '%' || tok.w || '%'
+                          OR r.name ILIKE '%' || tok.w || '%'
+                          OR r.cuisine ILIKE '%' || tok.w || '%'
+                        )
+                      )
+                    )
                   )
                 ORDER BY GREATEST(similarity(d.name, ${trimmed}), similarity(r.name, ${trimmed})) DESC, d.rating DESC
               `
@@ -178,8 +195,17 @@ export class PostgresDomainStore implements DomainStore {
           }));
         },
 
-        getCart: async (userId) => {
-          const cartRows = await q`SELECT * FROM carts WHERE user_id = ${userId} LIMIT 1`;
+        getCart: async (userId, lock = false) => {
+          if (lock) {
+            await q`
+              INSERT INTO carts (user_id, restaurant_id, session_allergens)
+              VALUES (${userId}, NULL, '[]'::jsonb)
+              ON CONFLICT (user_id) DO NOTHING
+            `;
+          }
+          const cartRows = lock
+            ? await q`SELECT * FROM carts WHERE user_id = ${userId} FOR UPDATE`
+            : await q`SELECT * FROM carts WHERE user_id = ${userId} LIMIT 1`;
           const itemRows = await q`SELECT * FROM cart_items WHERE user_id = ${userId} ORDER BY id`;
           if (cartRows.length === 0) {
             return { userId, restaurantId: null, sessionAllergens: [], items: [] } satisfies StoredCart;

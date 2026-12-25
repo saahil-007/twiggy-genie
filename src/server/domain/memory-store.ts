@@ -56,7 +56,8 @@ export class MemoryDomainStore implements DomainStore {
           .filter((d): d is DishRecord => Boolean(d))
           .map((d) => ({ ...d, allergens: [...d.allergens] })),
       searchCityDishes: async (city, query) => {
-        const q = query?.trim().toLowerCase();
+        const q = query?.trim().toLowerCase() ?? '';
+        const tokens = q.split(/\s+/).filter((t) => t.length >= 2);
         const cityRestaurants = new Map(
           [...this.restaurants.values()]
             .filter((r) => r.city.toLowerCase() === city.toLowerCase())
@@ -66,18 +67,18 @@ export class MemoryDomainStore implements DomainStore {
         for (const d of this.dishes.values()) {
           const r = cityRestaurants.get(d.restaurantId);
           if (!r) continue;
-          if (
-            !q ||
-            d.name.toLowerCase().includes(q) ||
-            r.name.toLowerCase().includes(q) ||
-            r.cuisine.toLowerCase().includes(q)
-          ) {
+          if (!q) {
+            results.push({ restaurant: r, dish: d });
+            continue;
+          }
+          const haystack = `${d.name} ${r.name} ${r.cuisine}`.toLowerCase();
+          if (haystack.includes(q) || (tokens.length > 1 && tokens.every((t) => haystack.includes(t)))) {
             results.push({ restaurant: r, dish: d });
           }
         }
         return results;
       },
-      getCart: async (userId) => {
+      getCart: async (userId, _lock) => {
         const existing = this.carts.get(userId);
         if (!existing) {
           return { userId, restaurantId: null, sessionAllergens: [], items: [] };

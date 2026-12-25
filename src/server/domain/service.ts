@@ -36,6 +36,7 @@ export interface SearchInput {
   excludeAllergens?: string[];
   limit?: number;
   sort?: 'rating' | 'distance';
+  includeClosed?: boolean;
 }
 
 export interface SearchResultRestaurant {
@@ -81,7 +82,7 @@ export class TwiggyDomainService {
         if (typeof input.minRating === 'number' && restaurant.rating < input.minRating) {
           continue;
         }
-        if (!isRestaurantOpen(restaurant, now)) {
+        if (!input.includeClosed && !isRestaurantOpen(restaurant, now)) {
           continue;
         }
 
@@ -174,7 +175,7 @@ export class TwiggyDomainService {
       const user = await tx.getUser(userId);
       if (!user) throw new DomainError('NOT_FOUND', 'User not found', 'Log in or create an account.');
 
-      const cart = await tx.getCart(userId);
+      const cart = await tx.getCart(userId, true);
       const mergedConstraints = mergeConstraints(user, {
         excludeAllergens: [...cart.sessionAllergens, ...(input.excludeAllergens ?? [])],
       });
@@ -274,7 +275,7 @@ export class TwiggyDomainService {
       const user = await tx.getUser(userId);
       if (!user) throw new DomainError('NOT_FOUND', 'User not found', 'Log in or create an account.');
 
-      const cart = await tx.getCart(userId);
+      const cart = await tx.getCart(userId, true);
       if (!cart.restaurantId || cart.items.length === 0) {
         throw new DomainError('CART_EMPTY', 'Your cart is empty', 'Add at least one dish before previewing.');
       }
@@ -401,7 +402,7 @@ export class TwiggyDomainService {
       const user = await tx.getUser(userId);
       if (!user) throw new DomainError('NOT_FOUND', 'User not found', 'Log in again.');
 
-      const cart = await tx.getCart(userId);
+      const cart = await tx.getCart(userId, true);
       if (!cart.restaurantId || cart.items.length === 0) {
         throw new DomainError(
           'CONFIRMATION_INVALID',

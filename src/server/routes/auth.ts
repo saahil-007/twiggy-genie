@@ -14,7 +14,13 @@ import {
   type AuthStore,
 } from '../domain/auth.ts';
 import { CITY_CENTERS } from '../domain/eta.ts';
-import { SESSION_COOKIE_NAME, requireAuth, type AppEnvVariables } from './middleware.ts';
+import {
+  SESSION_COOKIE_NAME,
+  extractSessionCookieToken,
+  getClientIp,
+  requireAuth,
+  type AppEnvVariables,
+} from './middleware.ts';
 import { SlidingWindowRateLimiter } from './rate-limit.ts';
 
 function isSecureRequest(c: Context): boolean {
@@ -24,14 +30,29 @@ function isSecureRequest(c: Context): boolean {
   return c.req.url.startsWith('https://');
 }
 
-function attachSessionCookie(c: Context, rawToken: string): void {
-  setCookie(c, SESSION_COOKIE_NAME, rawToken, {
+function getSessionCookieOptions(c: Context) {
+  const secure = isSecureRequest(c);
+  if (secure) {
+    return {
+      httpOnly: true,
+      sameSite: 'None' as const,
+      secure: true,
+      partitioned: true,
+      path: '/',
+      maxAge: Math.floor(SESSION_TTL_MS / 1000),
+    };
+  }
+  return {
     httpOnly: true,
-    sameSite: 'Lax',
+    sameSite: 'Lax' as const,
+    secure: false,
     path: '/',
     maxAge: Math.floor(SESSION_TTL_MS / 1000),
-    secure: isSecureRequest(c),
-  });
+  };
+}
+
+function attachSessionCookie(c: Context, rawToken: string): void {
+  setCookie(c, SESSION_COOKIE_NAME, rawToken, getSessionCookieOptions(c));
 }
 
 const CITY_NAMES = ['Bengaluru', 'Mumbai', 'Delhi', 'Hyderabad', 'Pune', 'Chennai'] as const;
@@ -83,6 +104,7 @@ const evalTokenSchema = z.object({
 export function createAuthRoutes(deps: {
   authStore: AuthStore;
   evalRateLimiter?: SlidingWindowRateLimiter;
+  authRateLimiter?: SlidingWindowRateLimiter;
   clock?: () => Date;
 }) {
   const app = new Hono<{ Variables: AppEnvVariables }>();
@@ -90,8 +112,20 @@ export function createAuthRoutes(deps: {
   const evalLimiter =
     deps.evalRateLimiter ??
     new SlidingWindowRateLimiter({ windowMs: 60_000, maxRequests: 60 });
+  const authLimiter =
+    deps.authRateLimiter ??
+    new SlidingWindowRateLimiter({ windowMs: 60_000, maxRequests: 40 });
 
   app.post('/api/auth/signup', async (c) => {
+    const rl = authLimiter.check(`auth:${getClientIp(c)}`, clock().getTime());
+    if (!rl.allowed) {
+      c.header('Retry-After', String(rl.retryAfterSec));
+      return c.json(
+        { error: { code: 'RATE_LIMITED', message: 'Too many signup attempts. Try again shortly.' } },
+        429,
+      );
+    }
+
     const body = await c.req.json().catch(() => null);
     const parsed = signupSchema.safeParse(body);
     if (!parsed.success) {
@@ -143,6 +177,15 @@ export function createAuthRoutes(deps: {
   });
 
   app.post('/api/auth/login', async (c) => {
+    const rl = authLimiter.check(`auth:${getClientIp(c)}`, clock().getTime());
+    if (!rl.allowed) {
+      c.header('Retry-After', String(rl.retryAfterSec));
+      return c.json(
+        { error: { code: 'RATE_LIMITED', message: 'Too many login attempts. Try again shortly.' } },
+        429,
+      );
+    }
+
     const body = await c.req.json().catch(() => null);
     const parsed = loginSchema.safeParse(body);
     if (!parsed.success) {
@@ -175,8 +218,31 @@ export function createAuthRoutes(deps: {
   app.post('/api/auth/logout', requireAuth(deps.authStore, clock), async (c) => {
     const rawToken = c.get('rawToken');
     await deps.authStore.revokeSessionByTokenHash(hashToken(rawToken), clock());
-    deleteCookie(c, SESSION_COOKIE_NAME, { path: '/' });
+    const cookieOpts = getSessionCookieOptions(c);
+    deleteCookie(c, SESSION_COOKIE_NAME, {
+      path: cookieOpts.path,
+      secure: cookieOpts.secure,
+      sameSite: cookieOpts.sameSite,
+      ...(cookieOpts.secure ? { partitioned: true } : {}),
+    });
     return c.json({ ok: true });
+  });
+
+  app.get('/api/auth/session', async (c) => {
+    const cookieToken = extractSessionCookieToken(c.req.header('cookie'));
+    const raw = cookieToken;
+    if (!raw) {
+      return c.json({ authenticated: false, user: null });
+    }
+    const resolved = await deps.authStore.resolveToken(hashToken(raw), clock());
+    if (!resolved) {
+      return c.json({ authenticated: false, user: null });
+    }
+    const user = await deps.authStore.getUserById(resolved.userId);
+    if (!user) {
+      return c.json({ authenticated: false, user: null });
+    }
+    return c.json({ authenticated: true, user });
   });
 
   app.get('/api/profile', requireAuth(deps.authStore, clock), async (c) => {

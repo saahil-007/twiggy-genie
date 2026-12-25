@@ -1,3 +1,5 @@
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, it } from 'vitest';
 import { buildGenieSystemPrompt } from '../../src/server/agent/service.ts';
 import { createApp } from '../../src/server/app.ts';
@@ -5,6 +7,7 @@ import { MemoryAuthStore } from '../../src/server/domain/auth.ts';
 import { MemoryDomainStore } from '../../src/server/domain/memory-store.ts';
 import { TwiggyDomainService } from '../../src/server/domain/service.ts';
 import { createGeocodeRoutes } from '../../src/server/routes/geocode.ts';
+import { SlidingWindowRateLimiter } from '../../src/server/routes/rate-limit.ts';
 
 function makeFixtures() {
   const domainStore = new MemoryDomainStore();
@@ -235,5 +238,268 @@ describe('Hardening: HttpOnly session cookie, active-cart edit prompt, geocode &
     expect(rev.status).toBe(200);
     const revJson = (await rev.json()) as { result: { city: string } };
     expect(revJson.result.city).toBe('Bengaluru');
+
+    // Second reverse geocode hits cache
+    const revCached = await geoApp.request('/api/geocode/reverse?lat=12.9784&lng=77.6408');
+    expect(revCached.status).toBe(200);
+    expect(((await revCached.json()) as { source: string }).source).toBe('nominatim-cache');
+  });
+
+  it('sets Partitioned SameSite=None cookies on HTTPS and blocks cross-origin cookie CSRF mutations', async () => {
+    const { app } = makeFixtures();
+
+    const signupRes = await app.request('https://app.example.com/api/auth/signup', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-forwarded-proto': 'https',
+        'x-forwarded-host': 'app.example.com',
+      },
+      body: JSON.stringify({
+        email: 'csrf@example.com',
+        password: 'strongpassword1',
+        name: 'CSRF User',
+        addressText: 'MG Road, Bengaluru',
+        city: 'Bengaluru',
+        diet: 'veg',
+        allergens: [],
+      }),
+    });
+    expect(signupRes.status).toBe(201);
+    const setCookie = signupRes.headers.get('set-cookie') ?? '';
+    expect(setCookie).toContain('SameSite=None');
+    expect(setCookie).toContain('Secure');
+    expect(setCookie).toContain('Partitioned');
+    expect(signupRes.headers.get('x-content-type-options')).toBe('nosniff');
+
+    const cookiePair = setCookie.split(';')[0];
+    const { token } = (await signupRes.json()) as { token: string };
+
+    // Cross-origin cookie POST must fail with 403 CSRF_REJECTED
+    const evilOriginRes = await app.request('https://app.example.com/api/cart/items', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        cookie: cookiePair,
+        origin: 'https://evil.example',
+        'x-forwarded-host': 'app.example.com',
+      },
+      body: JSON.stringify({ dishId: 'd_near', quantity: 1 }),
+    });
+    expect(evilOriginRes.status).toBe(403);
+    expect(((await evilOriginRes.json()) as { error: { code: string } }).error.code).toBe('CSRF_REJECTED');
+
+    // Cross-site fetch metadata without Origin must also fail
+    const crossSiteSecFetch = await app.request('https://app.example.com/api/cart/items', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        cookie: cookiePair,
+        'sec-fetch-site': 'cross-site',
+        'x-forwarded-host': 'app.example.com',
+      },
+      body: JSON.stringify({ dishId: 'd_near', quantity: 1 }),
+    });
+    expect(crossSiteSecFetch.status).toBe(403);
+
+    // Same-origin cookie POST succeeds
+    const sameOriginRes = await app.request('https://app.example.com/api/cart/items', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        cookie: cookiePair,
+        origin: 'https://app.example.com',
+        'x-forwarded-host': 'app.example.com',
+      },
+      body: JSON.stringify({ dishId: 'd_near', quantity: 1 }),
+    });
+    expect(sameOriginRes.status).toBe(200);
+
+    // Explicit Bearer token bypasses cookie CSRF cleanly
+    const bearerRes = await app.request('https://app.example.com/api/cart/items', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ dishId: 'd_near', quantity: 2 }),
+    });
+    expect(bearerRes.status).toBe(200);
+  });
+
+  it('bounds rate limiter keys, throttles login/geocode floods, and redacts unhandled 500 errors', async () => {
+    const limiter = new SlidingWindowRateLimiter({ windowMs: 10_000, maxRequests: 2, maxKeys: 3 });
+    expect(limiter.check('ip1', 1000).allowed).toBe(true);
+    expect(limiter.check('ip2', 1000).allowed).toBe(true);
+    expect(limiter.check('ip3', 1000).allowed).toBe(true);
+    expect(limiter.check('ip4', 12_000).allowed).toBe(true); // triggers expired pruning cleanly
+
+    const { domainStore } = makeFixtures();
+    const failingAuthStore = new MemoryAuthStore(domainStore);
+    failingAuthStore.getUserById = async () => {
+      throw new Error('SECRET_DB_CONNECTION_STRING_LEAK');
+    };
+    const app = createApp({
+      authStore: failingAuthStore,
+      domainStore,
+      authRateLimiter: new SlidingWindowRateLimiter({ windowMs: 60_000, maxRequests: 2 }),
+      geocodeRateLimiter: new SlidingWindowRateLimiter({ windowMs: 60_000, maxRequests: 1 }),
+      geocodeFetch: async () =>
+        new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+    });
+
+    const signup = await app.request('/api/auth/signup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-forwarded-for': '9.9.9.9' },
+      body: JSON.stringify({
+        email: 'rl@example.com',
+        password: 'strongpassword1',
+        name: 'RL User',
+        addressText: 'MG Road, Bengaluru',
+        city: 'Bengaluru',
+        diet: 'veg',
+        allergens: [],
+      }),
+    });
+    expect(signup.status).toBe(201);
+    const { token } = (await signup.json()) as { token: string };
+
+    await app.request('/api/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-forwarded-for': '9.9.9.9' },
+      body: JSON.stringify({ email: 'rl@example.com', password: 'wrong' }),
+    });
+    const throttledLogin = await app.request('/api/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-forwarded-for': '9.9.9.9' },
+      body: JSON.stringify({ email: 'rl@example.com', password: 'wrong' }),
+    });
+    expect(throttledLogin.status).toBe(429);
+
+    expect((await app.request('/api/geocode?q=Indiranagar', { headers: { 'x-forwarded-for': '9.9.9.9' } })).status).toBe(200);
+    expect((await app.request('/api/geocode?q=Koramangala', { headers: { 'x-forwarded-for': '9.9.9.9' } })).status).toBe(429);
+
+    const crashed = await app.request('/api/profile', {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(crashed.status).toBe(500);
+    const crashText = await crashed.text();
+    expect(crashText).not.toContain('SECRET_DB_CONNECTION_STRING_LEAK');
+    expect(crashText).toContain('INTERNAL_ERROR');
+  });
+
+  it('supports multi-word token dish search, MCP distance sorting, and real-time SSE chit streaming', async () => {
+    const { domainStore, authStore } = makeFixtures();
+    domainStore.dishes.set('d_biryani', {
+      id: 'd_biryani',
+      restaurantId: 'r_far',
+      name: 'Hyderabadi Paneer Dum Biryani',
+      vegType: 'veg',
+      jainFriendly: false,
+      spiceLevel: 3,
+      allergens: ['dairy'],
+      pricePaise: 29000,
+      prepMinutes: 18,
+      rating: 4.7,
+    });
+
+    const mockModel = new MockLanguageModelV4({
+      provider: 'mock',
+      modelId: 'mock-sse',
+      doGenerate: async (options) => {
+        const hasToolResponse = options.prompt.some((m) => m.role === 'tool');
+        if (!hasToolResponse) {
+          return {
+            content: [
+              {
+                type: 'tool-call',
+                toolCallId: 'tc_multi',
+                toolName: 'search_restaurants',
+                input: JSON.stringify({ query: 'paneer biryani', sort: 'distance' }),
+              },
+            ],
+            finishReason: { unified: 'tool-calls', raw: 'tool_calls' },
+            usage: {
+              inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+              outputTokens: { total: 10, text: 10, reasoning: 0 },
+            },
+            warnings: [],
+          };
+        }
+        return {
+          content: [{ type: 'text', text: 'Found Hyderabadi Paneer Dum Biryani at Far Royal Curry.' }],
+          finishReason: { unified: 'stop', raw: 'stop' },
+          usage: {
+            inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+            outputTokens: { total: 10, text: 10, reasoning: 0 },
+          },
+          warnings: [],
+        };
+      },
+    });
+
+    const app = createApp({
+      authStore,
+      domainStore,
+      checkDb: async () => ({ status: 'connected' }),
+      genieModels: [{ provider: 'mock', modelId: 'mock-sse', model: mockModel }],
+    });
+
+    const signup = await app.request('/api/auth/signup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        email: 'sse@example.com',
+        password: 'strongpassword1',
+        name: 'SSE User',
+        addressText: 'MG Road, Bengaluru',
+        city: 'Bengaluru',
+        lat: 12.9716,
+        lng: 77.5946,
+        diet: 'veg',
+        allergens: [],
+      }),
+    });
+    const { token } = (await signup.json()) as { token: string };
+
+    // Multi-word search via MCP returns distance_km & matches "Hyderabadi Paneer Dum Biryani" for query "paneer biryani"
+    const transport = new StreamableHTTPClientTransport(new URL('http://localhost:3000/mcp'), {
+      fetch: async (input, init) => app.request(input instanceof Request ? input : new Request(input, init)),
+      authProvider: { token: async () => token },
+    });
+    const mcp = new Client({ name: 'test-dist', version: '1.0.0' }, { versionNegotiation: { mode: 'auto' } });
+    await mcp.connect(transport);
+    try {
+      const s = await mcp.callTool({
+        name: 'search_restaurants',
+        arguments: { query: 'paneer biryani', sort: 'distance' },
+      });
+      const sc = s.structuredContent as { restaurants: Array<{ distance_km?: number; dishes: Array<{ name: string }> }> };
+      expect(sc.restaurants).toHaveLength(1);
+      expect(typeof sc.restaurants[0].distance_km).toBe('number');
+      expect(sc.restaurants[0].dishes.some((d) => d.name === 'Hyderabadi Paneer Dum Biryani')).toBe(true);
+    } finally {
+      await mcp.close();
+    }
+
+    // Live SSE chat turn emits chit + done frames
+    const sseRes = await app.request('/api/chat?stream=1', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'text/event-stream',
+        authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ message: 'paneer biryani' }),
+    });
+    expect(sseRes.status).toBe(200);
+    expect(sseRes.headers.get('content-type')).toContain('text/event-stream');
+    const sseBody = await sseRes.text();
+    expect(sseBody).toContain('event: chit');
+    expect(sseBody).toContain('event: done');
+    expect(sseBody.indexOf('event: chit')).toBeLessThan(sseBody.indexOf('event: done'));
   });
 });

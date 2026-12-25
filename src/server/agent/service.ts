@@ -135,6 +135,7 @@ export function buildGenieMcpTools(opts: {
         spice: z.number().int().min(0).max(5).optional(),
         exclude_allergens: z.array(z.string()).optional(),
         limit: z.number().int().min(1).max(25).optional(),
+        sort: z.enum(['rating', 'distance']).optional(),
       }),
       execute: async (args) => {
         const mergedExcludes = [
@@ -250,6 +251,7 @@ export class GenieService {
     user: UserProfile,
     bearerToken: string,
     req: GenieChatRequest,
+    opts?: { onChit?: (chit: ToolChit) => void },
   ): Promise<GenieChatResponse> {
     const turnStarted = Date.now();
     const extracted = extractTypedConstraints(req.message);
@@ -262,6 +264,10 @@ export class GenieService {
     };
 
     const chits: ToolChit[] = [];
+    const emitChit = (chit: ToolChit) => {
+      chits.push(chit);
+      opts?.onChit?.(chit);
+    };
     let latestPreview: OrderPreview | null = null;
     let placedOrder: TrackedOrder | null = null;
 
@@ -284,7 +290,7 @@ export class GenieService {
             const raw = (res.structuredContent ?? {}) as Record<string, unknown>;
             const isError = Boolean(res.isError);
             const errObj = raw.error as Record<string, unknown> | undefined;
-            chits.push({
+            emitChit({
               id: crypto.randomUUID(),
               toolName: 'place_order',
               label: formatChitLabel('place_order', raw, isError),
@@ -355,7 +361,7 @@ export class GenieService {
           const isError = Boolean(res.isError);
           const errObj = raw.error as Record<string, unknown> | undefined;
 
-          chits.push({
+          emitChit({
             id: crypto.randomUUID(),
             toolName: 'place_order',
             label: formatChitLabel('place_order', raw, isError),
@@ -426,7 +432,7 @@ export class GenieService {
       const tools = buildGenieMcpTools({
         mcpClient,
         constraints: sessionConstraints,
-        onChit: (chit) => chits.push(chit),
+        onChit: emitChit,
         getCallCount: () => callCount,
         incrementCallCount: () => {
           callCount += 1;

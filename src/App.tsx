@@ -42,7 +42,10 @@ export default function App() {
   const hydrateSession = useCallback(async (attempt = 0): Promise<void> => {
     setBootError(null);
     try {
-      const res = await api.getProfile();
+      const res = await api.getSession();
+      if (!res.user) {
+        setStoredToken(null);
+      }
       setUser(res.user);
       setBooting(false);
     } catch (err) {

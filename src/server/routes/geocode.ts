@@ -1,6 +1,8 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { CITY_CENTERS, haversineKm } from '../domain/eta.ts';
+import { getClientIp } from './middleware.ts';
+import { SlidingWindowRateLimiter } from './rate-limit.ts';
 
 const CITY_NAMES = ['Bengaluru', 'Mumbai', 'Delhi', 'Hyderabad', 'Pune', 'Chennai'] as const;
 
@@ -32,6 +34,7 @@ interface NominatimItem {
 const CACHE_TTL_MS = 10 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 200;
 const searchCache = new Map<string, { expiresAt: number; results: GeocodedAddress[] }>();
+const reverseCache = new Map<string, { expiresAt: number; result: GeocodedAddress }>();
 
 function detectCity(
   address: Record<string, string | undefined> | undefined,
@@ -90,22 +93,40 @@ function mapNominatim(item: NominatimItem, biasCity?: (typeof CITY_NAMES)[number
   };
 }
 
-function pruneCache(now: number): void {
-  if (searchCache.size < MAX_CACHE_ENTRIES) return;
-  for (const [k, v] of searchCache.entries()) {
-    if (v.expiresAt <= now) searchCache.delete(k);
+function pruneMapCache<V extends { expiresAt: number }>(
+  cache: Map<string, V>,
+  now: number,
+): void {
+  if (cache.size < MAX_CACHE_ENTRIES) return;
+  for (const [k, v] of cache.entries()) {
+    if (v.expiresAt <= now) cache.delete(k);
   }
-  if (searchCache.size >= MAX_CACHE_ENTRIES) {
-    const firstKey = searchCache.keys().next().value;
-    if (firstKey) searchCache.delete(firstKey);
+  if (cache.size >= MAX_CACHE_ENTRIES) {
+    const firstKey = cache.keys().next().value;
+    if (firstKey) cache.delete(firstKey);
   }
 }
 
-export function createGeocodeRoutes(opts: { fetchImpl?: typeof fetch } = {}) {
+export function createGeocodeRoutes(opts: {
+  fetchImpl?: typeof fetch;
+  rateLimiter?: SlidingWindowRateLimiter;
+} = {}) {
   const app = new Hono();
   const fetchFn = opts.fetchImpl ?? fetch;
+  const geocodeLimiter =
+    opts.rateLimiter ??
+    new SlidingWindowRateLimiter({ windowMs: 60_000, maxRequests: 30 });
 
   app.get('/api/geocode', async (c) => {
+    const rl = geocodeLimiter.check(`geo:${getClientIp(c)}`);
+    if (!rl.allowed) {
+      c.header('Retry-After', String(rl.retryAfterSec));
+      return c.json(
+        { error: { code: 'RATE_LIMITED', message: 'Too many address lookups. Try again in a moment.' } },
+        429,
+      );
+    }
+
     const parsed = searchQuerySchema.safeParse({
       q: c.req.query('q'),
       city: c.req.query('city') || undefined,
@@ -163,7 +184,7 @@ export function createGeocodeRoutes(opts: { fetchImpl?: typeof fetch } = {}) {
         .map((item) => mapNominatim(item, city))
         .filter((x): x is GeocodedAddress => x !== null);
 
-      pruneCache(now);
+      pruneMapCache(searchCache, now);
       searchCache.set(cacheKey, { expiresAt: now + CACHE_TTL_MS, results });
       return c.json({ results, source: 'openstreetmap-nominatim' });
     } catch {
@@ -180,6 +201,15 @@ export function createGeocodeRoutes(opts: { fetchImpl?: typeof fetch } = {}) {
   });
 
   app.get('/api/geocode/reverse', async (c) => {
+    const rl = geocodeLimiter.check(`geo:${getClientIp(c)}`);
+    if (!rl.allowed) {
+      c.header('Retry-After', String(rl.retryAfterSec));
+      return c.json(
+        { error: { code: 'RATE_LIMITED', message: 'Too many address lookups. Try again in a moment.' } },
+        429,
+      );
+    }
+
     const parsed = reverseQuerySchema.safeParse({
       lat: c.req.query('lat'),
       lng: c.req.query('lng'),
@@ -192,6 +222,13 @@ export function createGeocodeRoutes(opts: { fetchImpl?: typeof fetch } = {}) {
     }
 
     const { lat, lng } = parsed.data;
+    const revKey = `${lat.toFixed(4)},${lng.toFixed(4)}`;
+    const now = Date.now();
+    const cached = reverseCache.get(revKey);
+    if (cached && cached.expiresAt > now) {
+      return c.json({ result: cached.result, source: 'nominatim-cache' });
+    }
+
     const url = new URL('https://nominatim.openstreetmap.org/reverse');
     url.searchParams.set('format', 'jsonv2');
     url.searchParams.set('addressdetails', '1');
@@ -220,6 +257,8 @@ export function createGeocodeRoutes(opts: { fetchImpl?: typeof fetch } = {}) {
           404,
         );
       }
+      pruneMapCache(reverseCache, now);
+      reverseCache.set(revKey, { expiresAt: now + CACHE_TTL_MS, result: mapped });
       return c.json({ result: mapped, source: 'openstreetmap-nominatim' });
     } catch {
       return c.json(
