@@ -209,6 +209,98 @@ export function extractTypedConstraints(message: string): SessionConstraintExtra
   };
 }
 
+const FALLBACK_STOPWORDS = new Set([
+  'order',
+  'from',
+  'want',
+  'give',
+  'me',
+  'some',
+  'something',
+  'anything',
+  'please',
+  'find',
+  'show',
+  'get',
+  'for',
+  'the',
+  'with',
+  'and',
+  'but',
+  'under',
+  'below',
+  'within',
+  'less',
+  'than',
+  'max',
+  'budget',
+  'arrives',
+  'delivery',
+  'min',
+  'mins',
+  'minutes',
+  'no',
+  'without',
+  'avoid',
+  'allergic',
+  'im',
+  'i',
+  'am',
+  'vegetarian',
+  'veg',
+  'jain',
+  'nonveg',
+  'non',
+  'spicy',
+  'mild',
+  'hot',
+  'two',
+  'one',
+  'three',
+  'four',
+  'office',
+  'people',
+  'person',
+  'recommend',
+  'whatever',
+  'they',
+  'also',
+  'add',
+  'food',
+  'dish',
+  'meal',
+  'lunch',
+  'dinner',
+  'breakfast',
+  'snacks',
+  'today',
+  'now',
+  'that',
+  'in',
+  'a',
+  'an',
+  'to',
+  'of',
+  'ke',
+  'andar',
+  'mein',
+  'bina',
+  'kar',
+  'do',
+  ...KNOWN_ALLERGENS.flatMap((a) => a.split(/\s+/)),
+]);
+
+export function extractFallbackFoodQuery(message: string): string | undefined {
+  const cleaned = message
+    .toLowerCase()
+    .replace(/₹\s*[\d,]+/g, ' ')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((tok) => tok.length >= 2 && !/^\d+$/.test(tok) && !FALLBACK_STOPWORDS.has(tok));
+  if (cleaned.length === 0) return undefined;
+  return cleaned.slice(0, 3).join(' ');
+}
+
 /**
  * PRD §2 Rules 8 & 9: Never leak restaurant descriptions or user PII (address, phone, name, email) to any LLM.
  */

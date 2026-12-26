@@ -14,6 +14,7 @@ import {
   detectUnderspecifiedFoodRequest,
   extractBlockedHolds,
   extractConfirmAmountRupees,
+  extractFallbackFoodQuery,
   extractSuggestedOptions,
   extractTypedConstraints,
   formatChitLabel,
@@ -35,7 +36,9 @@ import {
   type ToolChit,
 } from './types.ts';
 
-export const MAX_TOOL_CALLS_PER_TURN = 8;
+export const MAX_TOOL_CALLS_PER_TURN = 6;
+export const TOTAL_TURN_DEADLINE_MS = 30_000;
+export const CANDIDATE_TIMEOUT_MS = 14_000;
 
 export interface GenieServiceOptions {
   domain: TwiggyDomainService;
@@ -109,6 +112,7 @@ export function buildGenieSystemPrompt(
     '8. If nothing fits, state clearly which filter blocked matches and offer ONLY to relax budget or delivery time — NEVER suggest relaxing diet or allergen restrictions.',
     '9. Understand both English and Hinglish naturally ("bina peanut", "teekha", "300 ke andar", "25 min mein"); keep ₹ prices and clear plain text (no markdown bloat or emoji).',
     '10. When the user selects a dish to order, call `add_to_cart` and then `preview_order` so the confirm stub appears. Never claim an order is placed — you do not have `place_order`; the user confirms separately.',
+    '11. Never spin retrying the same missing kitchen or dish name. If `search_restaurants` returns no matches, run at most ONE broad fallback search (e.g. a single ingredient or omit `query`) and immediately state what is missing alongside up to 3 real safe alternatives.',
   ].join('\n');
 }
 
@@ -185,7 +189,7 @@ export function buildGenieMcpTools(opts: {
             ? Math.min(opts.constraints.maxEtaMin, args.max_eta_min ?? opts.constraints.maxEtaMin)
             : args.max_eta_min;
 
-        return invokeMcp('search_restaurants', {
+        const result = await invokeMcp('search_restaurants', {
           ...args,
           veg: opts.constraints.diet === 'veg' || args.veg ? true : args.veg,
           ...(mergedExcludes.length ? { exclude_allergens: mergedExcludes } : {}),
@@ -195,6 +199,19 @@ export function buildGenieMcpTools(opts: {
             ? { spice: opts.constraints.minSpice }
             : {}),
         });
+        if (
+          args.query &&
+          result &&
+          typeof result === 'object' &&
+          Array.isArray((result as { restaurants?: unknown[] }).restaurants) &&
+          (result as { restaurants: unknown[] }).restaurants.length === 0
+        ) {
+          return {
+            ...result,
+            note: `No open kitchen or dish matched "${sanitizeUntrustedText(String(args.query), 50)}". Do not keep retrying variations; do at most one broader search or tell the user clearly.`,
+          };
+        }
+        return result;
       },
     }),
 
@@ -500,22 +517,6 @@ export class GenieService {
         content: sanitizeUntrustedText(turn.text, 600),
       }));
 
-      let callCount = 0;
-      const tools = buildGenieMcpTools({
-        mcpClient,
-        constraints: sessionConstraints,
-        onChit: emitChit,
-        getCallCount: () => callCount,
-        incrementCallCount: () => {
-          callCount += 1;
-        },
-      });
-
-      // Double-check Rule 7 defensively
-      if ('place_order' in tools || Object.keys(tools).length !== GENIE_MODEL_TOOL_NAMES.length) {
-        throw new Error('Genie tool surface mismatch');
-      }
-
       const candidates =
         this.opts.models ??
         this.opts.resolveModels?.() ??
@@ -545,8 +546,41 @@ export class GenieService {
           : undefined,
       );
 
+      let bestPartialChits: ToolChit[] = [];
+      const turnDeadlineMs = turnStarted + TOTAL_TURN_DEADLINE_MS;
+
       for (const candidate of candidates) {
-        callCount = 0;
+        const remainingTurnMs = turnDeadlineMs - Date.now();
+        if (candidate.provider !== 'mock' && remainingTurnMs < 2_500) {
+          break;
+        }
+        const attemptBudgetMs =
+          candidate.provider === 'mock'
+            ? 28_000
+            : Math.min(CANDIDATE_TIMEOUT_MS, Math.max(2_500, remainingTurnMs));
+
+        const attemptChits: ToolChit[] = [];
+        let attemptCallCount = 0;
+        const attemptTools = buildGenieMcpTools({
+          mcpClient,
+          constraints: sessionConstraints,
+          onChit: (chit) => {
+            attemptChits.push(chit);
+            if (opts?.onChit) {
+              emitChit(chit);
+            }
+          },
+          getCallCount: () => attemptCallCount,
+          incrementCallCount: () => {
+            attemptCallCount += 1;
+          },
+        });
+
+        // Double-check Rule 7 defensively on every candidate's tool surface
+        if ('place_order' in attemptTools || Object.keys(attemptTools).length !== GENIE_MODEL_TOOL_NAMES.length) {
+          throw new Error('Genie tool surface mismatch');
+        }
+
         let streamedChars = 0;
         if (opts?.onTextDelta && candidate.provider !== 'mock') {
           try {
@@ -557,11 +591,11 @@ export class GenieService {
                 ...historyMessages,
                 { role: 'user', content: sanitizeUntrustedText(req.message, 800) },
               ],
-              tools,
-              stopWhen: stepCountIs(MAX_TOOL_CALLS_PER_TURN),
+              tools: attemptTools,
+              stopWhen: stepCountIs(MAX_TOOL_CALLS_PER_TURN + 1),
               temperature: 0.2,
               maxRetries: 0,
-              abortSignal: AbortSignal.timeout(28_000),
+              abortSignal: AbortSignal.timeout(attemptBudgetMs),
             });
             let assembled = '';
             for await (const part of stream.fullStream) {
@@ -578,12 +612,14 @@ export class GenieService {
             usage = extractTokenUsage(await stream.totalUsage);
             break;
           } catch {
+            if (attemptChits.length > bestPartialChits.length) {
+              bestPartialChits = attemptChits;
+            }
             if (streamedChars > 0) {
               modelUsed = candidate.modelId;
               providerUsed = candidate.provider;
               break;
             }
-            // Fall back to next candidate in failover chain if zero tokens emitted
             continue;
           }
         }
@@ -596,28 +632,93 @@ export class GenieService {
               ...historyMessages,
               { role: 'user', content: sanitizeUntrustedText(req.message, 800) },
             ],
-            tools,
-            stopWhen: stepCountIs(MAX_TOOL_CALLS_PER_TURN),
+            tools: attemptTools,
+            stopWhen: stepCountIs(MAX_TOOL_CALLS_PER_TURN + 1),
             temperature: 0.2,
             maxRetries: 0,
-            abortSignal: AbortSignal.timeout(28_000),
+            abortSignal: AbortSignal.timeout(attemptBudgetMs),
           });
           replyText = result.text.trim();
           modelUsed = candidate.modelId;
           providerUsed = candidate.provider;
           usage = extractTokenUsage(result.totalUsage);
+          if (!opts?.onChit) {
+            chits.push(...attemptChits);
+          }
           if (opts?.onTextDelta && replyText) {
             opts.onTextDelta(replyText);
           }
           break;
         } catch {
-          // Try next provider in free failover chain
+          if (attemptChits.length > bestPartialChits.length) {
+            bestPartialChits = attemptChits;
+          }
         }
+      }
+
+      if (chits.length === 0 && bestPartialChits.length > 0 && !opts?.onChit) {
+        chits.push(...bestPartialChits);
       }
 
       if (!replyText && modelUsed === 'none') {
         degraded = true;
-        replyText = 'Genie is busy. You can still browse and build your ticket.';
+        // Deterministic safe MCP fallback so real users still receive verified options even if external LLMs fail/time out
+        let fallbackOptions = extractSuggestedOptions(chits);
+        if (fallbackOptions.length === 0) {
+          const queryHint = extractFallbackFoodQuery(req.message);
+          const runFallbackSearch = async (query?: string) => {
+            const fbArgs: Record<string, unknown> = {
+              ...(query ? { query } : {}),
+              ...(sessionConstraints.diet === 'veg' ? { veg: true } : {}),
+              ...(sessionConstraints.excludeAllergens.length
+                ? { exclude_allergens: sessionConstraints.excludeAllergens }
+                : {}),
+              ...(sessionConstraints.maxPriceRupees !== undefined
+                ? { max_price: sessionConstraints.maxPriceRupees }
+                : {}),
+              ...(sessionConstraints.maxEtaMin !== undefined
+                ? { max_eta_min: sessionConstraints.maxEtaMin }
+                : {}),
+              ...(sessionConstraints.minSpice !== undefined
+                ? { spice: sessionConstraints.minSpice }
+                : {}),
+              limit: 3,
+            };
+            const started = Date.now();
+            const res = await mcpClient.callTool({ name: 'search_restaurants', arguments: fbArgs });
+            const rawOut = res.structuredContent ?? {};
+            const isError = Boolean(res.isError);
+            emitChit({
+              id: crypto.randomUUID(),
+              toolName: 'search_restaurants',
+              label: formatChitLabel('search_restaurants', rawOut, isError),
+              input: fbArgs,
+              output: rawOut,
+              isError,
+              durationMs: Date.now() - started,
+            });
+          };
+          await runFallbackSearch(queryHint).catch(() => undefined);
+          fallbackOptions = extractSuggestedOptions(chits);
+          if (fallbackOptions.length === 0 && queryHint) {
+            await runFallbackSearch(undefined).catch(() => undefined);
+            fallbackOptions = extractSuggestedOptions(chits);
+          }
+        }
+        if (fallbackOptions.length > 0) {
+          const summary = fallbackOptions
+            .slice(0, 3)
+            .map(
+              (o, i) =>
+                `${i + 1}. ${o.dishName} at ${o.restaurantName} (₹${o.priceRupees}, ${o.etaMinutes} mins)`,
+            )
+            .join(' · ');
+          replyText = `Genie is busy right now, so here are verified safe options in ${user.city}: ${summary}`;
+        } else {
+          replyText = 'Genie is busy. You can still browse and build your ticket.';
+        }
+        modelUsed = 'catalog-fallback';
+        providerUsed = 'server';
       } else if (!replyText) {
         const previewChit = [...chits].reverse().find((c) => c.toolName === 'preview_order' && !c.isError);
         const optionsFound = extractSuggestedOptions(chits);

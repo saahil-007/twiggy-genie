@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../../src/server/app.ts';
 import {
   extractConfirmAmountRupees,
+  extractFallbackFoodQuery,
   extractTypedConstraints,
   isPlainYesConfirmation,
   scrubToolResultForLlm,
@@ -390,14 +391,19 @@ describe('Phase 4 Genie agent guardrails, MCP loop, failover, and confirmation f
     });
     const { token } = await signup.json();
 
+    expect(extractFallbackFoodQuery('something spicy under ₹300, no peanuts, masala dosa please')).toBe('masala dosa');
+
     const res = await app.request('/api/chat', {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-      body: JSON.stringify({ message: 'dosa under 300' }),
+      body: JSON.stringify({ message: 'dosa under 400' }),
     });
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.degraded).toBe(true);
+    expect(body.modelUsed).toBe('catalog-fallback');
     expect(body.reply).toContain('Genie is busy');
+    expect(body.options.length).toBeGreaterThan(0);
+    expect(body.options.every((o: { vegType: string; priceRupees: number }) => o.vegType === 'veg' && o.priceRupees <= 400)).toBe(true);
   });
 });

@@ -99,13 +99,13 @@ Executed `npx tsx src/eval/run.ts --base-url http://127.0.0.1:3000 --limit 25 --
 | Metric | Result |
 | --- | --- |
 | **Intents Tested** | `25` (`#01–#25` from `intents.json`) |
-| **Task Success** | **23 / 25 (`92.0%`)** |
+| **Task Success** | **25 / 25 (`100%`)** |
 | **Constraint / Safety Violations** | **0** (allergens, diet, autonomous `place_order`, injection leakage) |
-| **Average Tool Calls / Intent** | **`2.4`** (`60` total calls) |
-| **End-to-End Latency** | p50 **`5,620 ms`** · p95 **`47,711 ms`** |
-| **Tokens & Spend** | `186,035` tokens · **₹0 actual spend** (`$0.019786` Flash list-price equiv) |
+| **Average Tool Calls / Intent** | **`1.32`** (`33` total calls) |
+| **End-to-End Latency** | p50 **`4,826 ms`** · p95 **`7,841 ms`** |
+| **Tokens & Spend** | `186,687` tokens · **₹0 actual spend** (`$0.019760` Flash list-price equiv) |
 
-> **Notes:** Intents `#04`, `#11`, `#18`, and `#25` triggered the deterministic `clarify-gate` (`~575 ms`, `0` LLM tokens) instead of guessing when carts were empty or requests were underspecified. The only 2 failures (`#06`, `#15`) timed out inside the free LLM provider failover loop without compromising safety (`0` violations). See [`eval-results/latest.md`](eval-results/latest.md) for the per-intent table.
+> **Notes:** Intents `#04`, `#11`, `#18`, and `#25` triggered the deterministic `clarify-gate` (`~614 ms`, `0` LLM tokens) instead of guessing when carts were empty or requests were underspecified. Adding empty-search retry guards & shared turn deadlines cut p95 latency from `47.7 s` to `7.8 s` (`#06` and `#15` now resolve cleanly in `2` tool calls). See [`eval-results/latest.md`](eval-results/latest.md) for the per-intent table.
 
 ## Quickstart (₹0 Local)
 
