@@ -118,6 +118,12 @@ export class MemoryDomainStore implements DomainStore {
         const c = this.confirmations.get(confirmationId);
         return c ? { ...c } : null;
       },
+      getLatestValidConfirmation: async (userId, now) => {
+        const valid = [...this.confirmations.values()]
+          .filter((c) => c.userId === userId && !c.usedAt && c.expiresAt.getTime() > now.getTime())
+          .sort((a, b) => b.expiresAt.getTime() - a.expiresAt.getTime());
+        return valid.length > 0 ? { ...valid[0] } : null;
+      },
       markConfirmationUsed: async (confirmationId, usedAt, orderId) => {
         const c = this.confirmations.get(confirmationId);
         if (c) {

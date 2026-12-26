@@ -282,6 +282,32 @@ export class PostgresDomainStore implements DomainStore {
           } satisfies StoredConfirmation;
         },
 
+        getLatestValidConfirmation: async (userId, now) => {
+          const rows = await q`
+            SELECT * FROM confirmations
+            WHERE user_id = ${userId} AND used_at IS NULL AND expires_at > ${now}
+            ORDER BY created_at DESC, expires_at DESC
+            LIMIT 1
+          `;
+          if (rows.length === 0) return null;
+          const c = rows[0];
+          return {
+            id: String(c.id),
+            userId: String(c.user_id),
+            restaurantId: String(c.restaurant_id),
+            cartHash: String(c.cart_hash),
+            linesSnapshot: parseJsonArray<OrderPreview['lines'][number]>(c.lines_snapshot),
+            totalPaise: Number(c.total_paise),
+            etaMinutes: Number(c.eta_minutes),
+            addressText: String(c.address_text),
+            constraintsSnapshot: parseJsonObject<{ diet: Diet; allergens: string[] }>(c.constraints_snapshot),
+            requiresAmountConfirmation: Boolean(c.requires_amount_confirmation),
+            expiresAt: new Date(String(c.expires_at)),
+            usedAt: c.used_at ? new Date(String(c.used_at)) : null,
+            orderId: c.order_id ? String(c.order_id) : null,
+          } satisfies StoredConfirmation;
+        },
+
         markConfirmationUsed: async (confirmationId, usedAt, orderId) => {
           await q`
             UPDATE confirmations

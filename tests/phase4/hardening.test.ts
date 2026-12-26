@@ -718,4 +718,152 @@ describe('Hardening: HttpOnly session cookie, active-cart edit prompt, geocode &
     expect(vagueBody.modelUsed).toBe('clarify-gate');
     expect(vagueBody.reply).toContain('?');
   });
+
+  it('lists and revokes active browser sessions cleanly, enforces Permissions-Policy microphone=(self), and recovers activeConfirmation across cart reloads', async () => {
+    const { app } = makeFixtures();
+
+    const signup = await app.request('/api/auth/signup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        email: 'session-mgr@example.com',
+        password: 'strongpassword1',
+        name: 'Session Mgr',
+        addressText: 'MG Road, Bengaluru',
+        city: 'Bengaluru',
+        diet: 'veg',
+        allergens: [],
+      }),
+    });
+    expect(signup.status).toBe(201);
+    expect(signup.headers.get('permissions-policy')).toContain('microphone=(self)');
+    const { token: token1 } = (await signup.json()) as { token: string };
+
+    // Second browser login creates a second active session
+    const login2 = await app.request('/api/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        email: 'session-mgr@example.com',
+        password: 'strongpassword1',
+      }),
+    });
+    expect(login2.status).toBe(200);
+    const { token: token2 } = (await login2.json()) as { token: string };
+
+    const listRes = await app.request('/api/sessions', {
+      headers: { authorization: `Bearer ${token2}` },
+    });
+    expect(listRes.status).toBe(200);
+    const { sessions } = (await listRes.json()) as {
+      sessions: Array<{ id: string; isCurrent: boolean }>;
+    };
+    expect(sessions).toHaveLength(2);
+    const current = sessions.find((s) => s.isCurrent);
+    const other = sessions.find((s) => !s.isCurrent);
+    expect(current).toBeDefined();
+    expect(other).toBeDefined();
+
+    // MCP token is blocked from /api/sessions
+    const tokRes = await app.request('/api/tokens', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token2}` },
+      body: JSON.stringify({ label: 'Cursor' }),
+    });
+    const { token: mcpToken } = (await tokRes.json()) as { token: string };
+    expect(
+      (await app.request('/api/sessions', { headers: { authorization: `Bearer ${mcpToken}` } })).status,
+    ).toBe(403);
+
+    // Revoke the older session without disturbing current session 2
+    const delOther = await app.request(`/api/sessions/${other!.id}`, {
+      method: 'DELETE',
+      headers: { authorization: `Bearer ${token2}` },
+    });
+    expect(delOther.status).toBe(200);
+    expect(((await delOther.json()) as { revokedCurrent: boolean }).revokedCurrent).toBe(false);
+    expect((await app.request('/api/profile', { headers: { authorization: `Bearer ${token1}` } })).status).toBe(401);
+    expect((await app.request('/api/profile', { headers: { authorization: `Bearer ${token2}` } })).status).toBe(200);
+
+    // Cart preview recovery across reloads: preview -> GET /api/cart returns activeConfirmation -> cart edit voids it
+    await app.request('/api/cart/items', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token2}` },
+      body: JSON.stringify({ dishId: 'd_near', quantity: 1 }),
+    });
+    const prevRes = await app.request('/api/orders/preview', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token2}` },
+    });
+    const { preview } = (await prevRes.json()) as { preview: { confirmationId: string } };
+
+    const reloadCartRes = await app.request('/api/cart', {
+      headers: { authorization: `Bearer ${token2}` },
+    });
+    const reloadCart = (await reloadCartRes.json()) as {
+      cart: { activeConfirmation: { confirmationId: string } | null };
+    };
+    expect(reloadCart.cart.activeConfirmation?.confirmationId).toBe(preview.confirmationId);
+
+    // Modifying quantity voids activeConfirmation cleanly
+    await app.request('/api/cart/items', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token2}` },
+      body: JSON.stringify({ dishId: 'd_near', quantity: 2 }),
+    });
+    const mutatedCartRes = await app.request('/api/cart', {
+      headers: { authorization: `Bearer ${token2}` },
+    });
+    const mutatedCart = (await mutatedCartRes.json()) as {
+      cart: { activeConfirmation: unknown };
+    };
+    expect(mutatedCart.cart.activeConfirmation).toBeNull();
+  });
+
+  it('deduplicates concurrent geocode bursts and fails over to Photon OSM mirror when Nominatim 429s', async () => {
+    let nominatimCalls = 0;
+    let photonCalls = 0;
+
+    const geoApp = createGeocodeRoutes({
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url.includes('nominatim.openstreetmap.org')) {
+          nominatimCalls++;
+          await new Promise((r) => setTimeout(r, 20));
+          return new Response('rate limited', { status: 429 });
+        }
+        photonCalls++;
+        return new Response(
+          JSON.stringify({
+            features: [
+              {
+                geometry: { coordinates: [77.6245, 12.9352] },
+                properties: {
+                  name: 'Koramangala 4th Block',
+                  city: 'Bengaluru',
+                  state: 'Karnataka',
+                  postcode: '560034',
+                  countrycode: 'IN',
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      },
+    });
+
+    const [r1, r2] = await Promise.all([
+      geoApp.request('/api/geocode?q=Koramangala&city=Bengaluru'),
+      geoApp.request('/api/geocode?q=Koramangala&city=Bengaluru'),
+    ]);
+    expect(r1.status).toBe(200);
+    expect(r2.status).toBe(200);
+    const b1 = (await r1.json()) as { source: string; results: Array<{ city: string }> };
+    expect(b1.source).toBe('openstreetmap-photon');
+    expect(b1.results[0].city).toBe('Bengaluru');
+    // Concurrent calls for the same query share 1 Nominatim attempt + 1 Photon fallback
+    expect(nominatimCalls).toBe(1);
+    expect(photonCalls).toBe(1);
+  });
 });

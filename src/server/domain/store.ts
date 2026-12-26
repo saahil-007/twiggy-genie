@@ -48,6 +48,7 @@ export interface DomainTx {
 
   createConfirmation(conf: StoredConfirmation): Promise<void>;
   getConfirmationForUpdate(confirmationId: string): Promise<StoredConfirmation | null>;
+  getLatestValidConfirmation(userId: string, now: Date): Promise<StoredConfirmation | null>;
   markConfirmationUsed(confirmationId: string, usedAt: Date, orderId: string): Promise<void>;
   invalidateUnusedConfirmations(userId: string, now: Date): Promise<void>;
 

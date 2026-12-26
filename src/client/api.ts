@@ -10,6 +10,7 @@ import type {
   SafeDishSummary,
   SafeRestaurantSummary,
   SearchResultRestaurant,
+  SessionSummary,
   TrackedOrder,
   UserProfile,
 } from './types.ts';
@@ -140,6 +141,16 @@ export const api = {
 
   revokeToken(id: string) {
     return request<{ ok: boolean }>(`/api/tokens/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  listSessions() {
+    return request<{ sessions: SessionSummary[] }>('/api/sessions');
+  },
+
+  revokeSession(id: string) {
+    return request<{ ok: boolean; revokedCurrent: boolean }>(`/api/sessions/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
   },

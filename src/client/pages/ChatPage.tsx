@@ -255,6 +255,15 @@ export function ChatPage({ user, onNavigate }: ChatPageProps) {
         api.getSuggestions().catch(() => null),
       ]);
       setCart(cartRes.cart);
+      if (cartRes.cart.activeConfirmation) {
+        setPreview(cartRes.cart.activeConfirmation);
+        setPendingConfirmationId(cartRes.cart.activeConfirmation.confirmationId);
+        setAwaitingAmountConfirmation(cartRes.cart.activeConfirmation.requiresAmountConfirmation);
+      } else {
+        setPreview(null);
+        setPendingConfirmationId(null);
+        setAwaitingAmountConfirmation(false);
+      }
       if (suggRes) {
         setSuggestions(suggRes);
       }

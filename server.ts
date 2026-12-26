@@ -7,17 +7,32 @@ import { serveStatic } from '@hono/node-server/serve-static';
 import { createApp } from './src/server/app.ts';
 import { getSql } from './src/server/db/index.ts';
 import { ensureBootstrapped } from './src/server/db/seed.ts';
+import { purgeExpiredState } from './src/server/db/cleanup.ts';
+
+const CLEANUP_INTERVAL_MS = 15 * 60 * 1000;
 
 const sql = getSql();
 const bootstrapPromise = sql
   ? ensureBootstrapped(sql)
       .then((counts) => {
         console.log(`Database ready: ${counts.restaurants} restaurants, ${counts.dishes} dishes`);
+        return purgeExpiredState(sql).catch((err: unknown) => {
+          console.error('Initial cleanup failed:', err instanceof Error ? err.message : err);
+        });
       })
       .catch((err: unknown) => {
         console.error('Database bootstrap failed:', err instanceof Error ? err.message : err);
       })
   : Promise.resolve();
+
+if (sql) {
+  const timer = setInterval(() => {
+    void purgeExpiredState(sql).catch((err: unknown) => {
+      console.error('Periodic cleanup failed:', err instanceof Error ? err.message : err);
+    });
+  }, CLEANUP_INTERVAL_MS);
+  timer.unref();
+}
 
 const isProd = process.env.NODE_ENV === 'production';
 const port = isProd ? Number(process.env.PORT || 3000) : 3000;

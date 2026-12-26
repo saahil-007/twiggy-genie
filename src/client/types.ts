@@ -80,6 +80,7 @@ export interface CartView {
   profileBudgetPaise?: number | null;
   exceedsProfileBudget?: boolean;
   budgetWarning?: string | null;
+  activeConfirmation?: OrderPreview | null;
 }
 
 export interface OrderPreview {
@@ -136,6 +137,13 @@ export interface McpTokenSummary {
   createdAt: string;
   lastUsedAt?: string | null;
   revokedAt: string | null;
+}
+
+export interface SessionSummary {
+  id: string;
+  createdAt: string;
+  expiresAt: string;
+  isCurrent: boolean;
 }
 
 export interface ToolChit {

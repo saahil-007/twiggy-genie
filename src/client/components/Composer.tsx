@@ -29,6 +29,7 @@ export function Composer({
 }: ComposerProps) {
   const [text, setText] = useState('');
   const [listening, setListening] = useState(false);
+  const [mounted, setMounted] = useState(false);
   const [speechSupported, setSpeechSupported] = useState(false);
   const [ttsSupported, setTtsSupported] = useState(false);
   const recRef = useRef<SpeechRecognitionInstance | null>(null);
@@ -39,6 +40,7 @@ export function Composer({
       webkitSpeechRecognition?: new () => SpeechRecognitionInstance;
       speechSynthesis?: SpeechSynthesis;
     };
+    setMounted(true);
     setSpeechSupported(Boolean(win.SpeechRecognition || win.webkitSpeechRecognition));
     setTtsSupported(Boolean(win.speechSynthesis));
     return () => {
@@ -122,7 +124,7 @@ export function Composer({
           </button>
         )}
 
-        {speechSupported && (
+        {speechSupported ? (
           <button
             type="button"
             onClick={toggleVoice}
@@ -137,6 +139,18 @@ export function Composer({
           >
             {listening ? <MicOff className="h-4 w-4" aria-hidden="true" /> : <Mic className="h-4 w-4" aria-hidden="true" />}
           </button>
+        ) : (
+          mounted && (
+            <button
+              type="button"
+              disabled
+              aria-label="Voice dictation unavailable in this browser"
+              title="Voice dictation requires Chrome, Edge, or Safari — type English or Hinglish anytime"
+              className="min-h-[44px] min-w-[44px] px-3 border border-[var(--steel-line)] bg-[var(--paper)] text-[var(--ink-muted)] opacity-50 flex items-center justify-center cursor-not-allowed"
+            >
+              <MicOff className="h-4 w-4" aria-hidden="true" />
+            </button>
+          )
         )}
 
         <button
@@ -148,10 +162,17 @@ export function Composer({
           <Send className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
       </div>
-      {listening && (
+      {listening ? (
         <p className="mt-1.5 font-mono-pass text-xs text-[var(--chilli)]">
           Listening via browser speech recognition (English / Hinglish)…
         </p>
+      ) : (
+        mounted &&
+        !speechSupported && (
+          <p className="mt-1.5 font-mono-pass text-[11px] text-[var(--ink-muted)]">
+            Voice dictation unavailable in this browser — type English or Hinglish anytime.
+          </p>
+        )
       )}
     </form>
   );

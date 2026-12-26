@@ -42,6 +42,12 @@ export interface McpTokenSummary {
   createdAt: string;
 }
 
+export interface SessionSummary {
+  id: string;
+  expiresAt: string;
+  createdAt: string;
+}
+
 export interface CreateUserInput {
   email: string;
   passwordHash: string;
@@ -85,6 +91,8 @@ export interface AuthStore {
   updateProfile(userId: string, patch: ProfilePatch): Promise<UserProfile | null>;
 
   createSession(userId: string, tokenHash: string, expiresAt: Date): Promise<{ id: string }>;
+  listActiveSessions(userId: string, now: Date): Promise<SessionSummary[]>;
+  revokeSessionById(userId: string, sessionId: string, now: Date): Promise<boolean>;
   revokeSessionByTokenHash(tokenHash: string, now: Date): Promise<void>;
 
   createMcpToken(
@@ -115,7 +123,7 @@ export class MemoryAuthStore implements AuthStore {
   private readonly evalUsers = new Map<string, Date>();
   private readonly sessions = new Map<
     string,
-    { id: string; userId: string; tokenHash: string; expiresAt: Date; revokedAt: Date | null }
+    { id: string; userId: string; tokenHash: string; expiresAt: Date; revokedAt: Date | null; createdAt: Date }
   >();
   private readonly tokens = new Map<
     string,
@@ -197,8 +205,36 @@ export class MemoryAuthStore implements AuthStore {
 
   async createSession(userId: string, tokenHash: string, expiresAt: Date): Promise<{ id: string }> {
     const id = `ses_${crypto.randomUUID()}`;
-    this.sessions.set(tokenHash, { id, userId, tokenHash, expiresAt, revokedAt: null });
+    this.sessions.set(tokenHash, {
+      id,
+      userId,
+      tokenHash,
+      expiresAt,
+      revokedAt: null,
+      createdAt: new Date(),
+    });
     return { id };
+  }
+
+  async listActiveSessions(userId: string, now: Date): Promise<SessionSummary[]> {
+    return [...this.sessions.values()]
+      .filter((s) => s.userId === userId && !s.revokedAt && s.expiresAt.getTime() > now.getTime())
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+      .map((s) => ({
+        id: s.id,
+        expiresAt: s.expiresAt.toISOString(),
+        createdAt: s.createdAt.toISOString(),
+      }));
+  }
+
+  async revokeSessionById(userId: string, sessionId: string, now: Date): Promise<boolean> {
+    for (const s of this.sessions.values()) {
+      if (s.id === sessionId && s.userId === userId && !s.revokedAt) {
+        s.revokedAt = now;
+        return true;
+      }
+    }
+    return false;
   }
 
   async revokeSessionByTokenHash(tokenHash: string, now: Date): Promise<void> {
@@ -388,6 +424,30 @@ export class PostgresAuthStore implements AuthStore {
       VALUES (${id}, ${userId}, ${tokenHash}, ${expiresAt})
     `;
     return { id };
+  }
+
+  async listActiveSessions(userId: string, now: Date): Promise<SessionSummary[]> {
+    const rows = await this.sql`
+      SELECT id, expires_at, created_at
+      FROM auth_sessions
+      WHERE user_id = ${userId} AND revoked_at IS NULL AND expires_at > ${now}
+      ORDER BY created_at DESC
+    `;
+    return rows.map((r) => ({
+      id: String(r.id),
+      expiresAt: new Date(String(r.expires_at)).toISOString(),
+      createdAt: new Date(String(r.created_at)).toISOString(),
+    }));
+  }
+
+  async revokeSessionById(userId: string, sessionId: string, now: Date): Promise<boolean> {
+    const rows = await this.sql`
+      UPDATE auth_sessions
+      SET revoked_at = ${now}
+      WHERE id = ${sessionId} AND user_id = ${userId} AND revoked_at IS NULL
+      RETURNING id
+    `;
+    return rows.length > 0;
   }
 
   async revokeSessionByTokenHash(tokenHash: string, now: Date): Promise<void> {

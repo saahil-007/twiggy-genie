@@ -36,6 +36,7 @@ import {
   type StoredGroupOrder,
   type StoredGroupOrderItem,
   type TrackedOrder,
+  type UserProfile,
 } from './types.ts';
 
 const GROUP_ORDER_TTL_MS = 4 * 60 * 60 * 1000; // 4 hours
@@ -672,9 +673,10 @@ export class TwiggyDomainService {
 
   private async buildCartView(
     tx: DomainTx,
-    user: { id: string; diet: CartView['constraints']['diet']; allergens: string[]; budgetPaise?: number | null },
+    user: UserProfile,
     cart: StoredCart,
   ): Promise<CartView> {
+    const now = this.clock();
     const constraints = mergeConstraints(user, { excludeAllergens: cart.sessionAllergens });
     const restaurant = cart.restaurantId ? await tx.getRestaurant(cart.restaurantId) : null;
     const dishMap = new Map(
@@ -709,6 +711,43 @@ export class TwiggyDomainService {
       ? `Cart total (₹${Math.round(totalPaise / 100)}) exceeds your saved default budget of ₹${Math.round(profileBudgetPaise / 100)}.`
       : null;
 
+    let activeConfirmation: OrderPreview | null = null;
+    if (cart.restaurantId && lines.length > 0 && restaurant) {
+      const latest = await tx.getLatestValidConfirmation(user.id, now);
+      if (latest && latest.restaurantId === cart.restaurantId) {
+        const expectedHash = computeCartHash({
+          userId: user.id,
+          restaurantId: restaurant.id,
+          lines: lines.map((l) => ({
+            dishId: l.dishId,
+            name: l.name,
+            quantity: l.quantity,
+            unitPricePaise: l.unitPricePaise,
+            lineTotalPaise: l.lineTotalPaise,
+          })),
+          addressText: user.addressText,
+          constraints: { diet: constraints.diet, allergens: constraints.allergens },
+        });
+        if (latest.cartHash === expectedHash) {
+          activeConfirmation = {
+            confirmationId: latest.id,
+            expiresAt: latest.expiresAt.toISOString(),
+            restaurantId: restaurant.id,
+            restaurantName: restaurant.name,
+            lines: latest.linesSnapshot,
+            totalPaise: latest.totalPaise,
+            etaMinutes: latest.etaMinutes,
+            addressText: latest.addressText,
+            constraints: latest.constraintsSnapshot,
+            requiresAmountConfirmation: latest.requiresAmountConfirmation,
+            profileBudgetPaise,
+            exceedsProfileBudget,
+            budgetWarning,
+          };
+        }
+      }
+    }
+
     return {
       userId: user.id,
       restaurantId: cart.restaurantId,
@@ -719,6 +758,7 @@ export class TwiggyDomainService {
       profileBudgetPaise,
       exceedsProfileBudget,
       budgetWarning,
+      activeConfirmation,
     };
   }
 

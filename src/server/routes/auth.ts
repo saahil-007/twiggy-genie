@@ -258,6 +258,37 @@ export function createAuthRoutes(deps: {
     return c.json({ authenticated: true, user });
   });
 
+  app.get('/api/sessions', requireAuth(deps.authStore, clock), sessionOnly, async (c) => {
+    const { userId, tokenId } = c.get('auth');
+    const sessions = await deps.authStore.listActiveSessions(userId, clock());
+    return c.json({
+      sessions: sessions.map((s) => ({
+        ...s,
+        isCurrent: s.id === tokenId,
+      })),
+    });
+  });
+
+  app.delete('/api/sessions/:id', requireAuth(deps.authStore, clock), sessionOnly, async (c) => {
+    const { userId, tokenId } = c.get('auth');
+    const sessionId = c.req.param('id');
+    const revoked = await deps.authStore.revokeSessionById(userId, sessionId, clock());
+    if (!revoked) {
+      return c.json({ error: { code: 'NOT_FOUND', message: 'Session not found' } }, 404);
+    }
+    const revokedCurrent = sessionId === tokenId;
+    if (revokedCurrent) {
+      const cookieOpts = getSessionCookieOptions(c);
+      deleteCookie(c, SESSION_COOKIE_NAME, {
+        path: cookieOpts.path,
+        secure: cookieOpts.secure,
+        sameSite: cookieOpts.sameSite,
+        ...(cookieOpts.secure ? { partitioned: true } : {}),
+      });
+    }
+    return c.json({ ok: true, revokedCurrent });
+  });
+
   app.get('/api/profile', requireAuth(deps.authStore, clock), async (c) => {
     const { userId } = c.get('auth');
     const user = await deps.authStore.getUserById(userId);

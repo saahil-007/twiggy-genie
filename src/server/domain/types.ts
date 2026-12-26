@@ -143,6 +143,7 @@ export interface CartView {
   profileBudgetPaise?: number | null;
   exceedsProfileBudget?: boolean;
   budgetWarning?: string | null;
+  activeConfirmation?: OrderPreview | null;
 }
 
 export interface OrderPreview {

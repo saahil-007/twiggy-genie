@@ -109,7 +109,18 @@ export default function App() {
       case '/orders':
         return <OrdersPage user={user} onNavigate={navigate} />;
       case '/profile':
-        return <ProfilePage user={user} onUpdated={setUser} onNavigate={navigate} />;
+        return (
+          <ProfilePage
+            user={user}
+            onUpdated={setUser}
+            onNavigate={navigate}
+            onLoggedOut={() => {
+              setStoredToken(null);
+              setUser(null);
+              navigate('/login');
+            }}
+          />
+        );
       case '/connect':
         return <ConnectPage user={user} onNavigate={navigate} />;
       default: {

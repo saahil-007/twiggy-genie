@@ -45,7 +45,7 @@ export function createApp(deps: AppDeps = {}) {
     await next();
     c.header('X-Content-Type-Options', 'nosniff');
     c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
-    c.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=(self)');
+    c.header('Permissions-Policy', 'camera=(), microphone=(self), geolocation=(self)');
   });
 
   app.onError((err, c) => {
