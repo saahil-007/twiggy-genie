@@ -7,6 +7,8 @@ coverage/
 .env*
 !.env.example
 .playwright-cli/
-eval-results/
+eval-results/*
+!eval-results/latest.md
+!eval-results/latest.json
 
 

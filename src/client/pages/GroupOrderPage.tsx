@@ -13,6 +13,11 @@ export function GroupOrderPage({ shareCode, user, onNavigate }: GroupOrderPagePr
   const [group, setGroup] = useState<GroupOrderView | null>(null);
   const [restaurants, setRestaurants] = useState<SearchResultRestaurant[]>([]);
   const [guestName, setGuestName] = useState(() => (user?.name ? user.name : ''));
+  const [guestKey] = useState(() =>
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? `gk_${crypto.randomUUID()}`
+      : `gk_${Math.random().toString(36).slice(2)}${Date.now()}`,
+  );
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -69,6 +74,7 @@ export function GroupOrderPage({ shareCode, user, onNavigate }: GroupOrderPagePr
         guestName: cleanName,
         dishId,
         quantity,
+        guestKey,
       });
       setGroup(res.group);
       if (restaurants.length > 1 && res.group.restaurantId) {
@@ -92,6 +98,7 @@ export function GroupOrderPage({ shareCode, user, onNavigate }: GroupOrderPagePr
         guestName: lineGuestName,
         dishId,
         quantity: 0,
+        guestKey,
       });
       setGroup(res.group);
     } catch (err) {

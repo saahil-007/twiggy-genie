@@ -184,7 +184,10 @@ export class MemoryDomainStore implements DomainStore {
           (i) => i.guestName.toLowerCase() === item.guestName.toLowerCase() && i.dishId === item.dishId,
         );
         if (idx >= 0) {
-          items[idx] = { ...item };
+          items[idx] = {
+            ...item,
+            guestKey: item.guestKey || items[idx].guestKey,
+          };
         } else {
           items.push({ ...item });
         }

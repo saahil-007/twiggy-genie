@@ -32,11 +32,13 @@ export async function ensureSchema(sql: postgres.Sql): Promise<void> {
       id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       label TEXT NOT NULL DEFAULT 'default',
+      token_prefix TEXT NOT NULL DEFAULT '',
       token_hash TEXT NOT NULL UNIQUE,
       revoked_at TIMESTAMPTZ,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `;
+  await sql`ALTER TABLE mcp_tokens ADD COLUMN IF NOT EXISTS token_prefix TEXT NOT NULL DEFAULT ''`;
   await sql`CREATE INDEX IF NOT EXISTS mcp_tokens_user_idx ON mcp_tokens (user_id)`;
 
   await sql`
@@ -178,11 +180,13 @@ export async function ensureSchema(sql: postgres.Sql): Promise<void> {
       id SERIAL PRIMARY KEY,
       group_order_id TEXT NOT NULL REFERENCES group_orders(id) ON DELETE CASCADE,
       guest_name TEXT NOT NULL,
+      guest_key TEXT NOT NULL DEFAULT '',
       dish_id TEXT NOT NULL REFERENCES dishes(id) ON DELETE CASCADE,
       quantity INTEGER NOT NULL,
       unit_price_paise INTEGER NOT NULL,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `;
+  await sql`ALTER TABLE group_order_items ADD COLUMN IF NOT EXISTS guest_key TEXT NOT NULL DEFAULT ''`;
   await sql`CREATE UNIQUE INDEX IF NOT EXISTS group_order_items_guest_dish_uniq ON group_order_items (group_order_id, guest_name, dish_id)`;
 }

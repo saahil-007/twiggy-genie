@@ -115,6 +115,7 @@ export interface SafeDishSummary {
   allergens: string[];
   pricePaise: number;
   prepMinutes: number;
+  etaMinutes?: number;
   rating: number;
   allowed: boolean;
   blockedReason: string | null;
@@ -139,6 +140,9 @@ export interface CartView {
   lines: CartLineView[];
   totalPaise: number;
   constraints: EffectiveConstraints;
+  profileBudgetPaise?: number | null;
+  exceedsProfileBudget?: boolean;
+  budgetWarning?: string | null;
 }
 
 export interface OrderPreview {
@@ -158,6 +162,9 @@ export interface OrderPreview {
   addressText: string;
   constraints: { diet: Diet; allergens: string[] };
   requiresAmountConfirmation: boolean;
+  profileBudgetPaise?: number | null;
+  exceedsProfileBudget?: boolean;
+  budgetWarning?: string | null;
 }
 
 export interface OrderRecord {
@@ -210,6 +217,7 @@ export interface StoredGroupOrderItem {
   id?: number;
   groupOrderId: string;
   guestName: string;
+  guestKey?: string;
   dishId: string;
   quantity: number;
   unitPricePaise: number;

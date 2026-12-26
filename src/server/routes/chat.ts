@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { GenieService } from '../agent/service.ts';
 import type { AuthStore } from '../domain/auth.ts';
 import { handleRouteError, requireAuth, type AppEnvVariables } from './middleware.ts';
+import { SlidingWindowRateLimiter } from './rate-limit.ts';
 
 const chatRequestSchema = z.object({
   message: z.string().trim().min(1).max(1200),
@@ -24,13 +25,27 @@ export function createChatRoutes(deps: {
   authStore: AuthStore;
   genie: GenieService;
   clock?: () => Date;
+  chatRateLimiter?: SlidingWindowRateLimiter;
 }) {
   const app = new Hono<{ Variables: AppEnvVariables }>();
   const authMiddleware = requireAuth(deps.authStore, deps.clock);
+  const clock = deps.clock ?? (() => new Date());
+  const chatLimiter =
+    deps.chatRateLimiter ??
+    new SlidingWindowRateLimiter({ windowMs: 60_000, maxRequests: 30 });
 
   app.post('/api/chat', authMiddleware, async (c) => {
     const { userId } = c.get('auth');
     const rawToken = c.get('rawToken');
+
+    const rl = chatLimiter.check(`chat:${userId}`, clock().getTime());
+    if (!rl.allowed) {
+      c.header('Retry-After', String(rl.retryAfterSec));
+      return c.json(
+        { error: { code: 'RATE_LIMITED', message: 'Too many chat turns. Pause for a moment.' } },
+        429,
+      );
+    }
 
     const body = await c.req.json().catch(() => null);
     const parsed = chatRequestSchema.safeParse(body);

@@ -285,7 +285,7 @@ export const api = {
 
   addGroupOrderItem(
     code: string,
-    input: { guestName: string; dishId: string; quantity: number },
+    input: { guestName: string; dishId: string; quantity: number; guestKey?: string },
   ) {
     return request<{ group: GroupOrderView }>(
       `/api/group-orders/${encodeURIComponent(code)}/items`,

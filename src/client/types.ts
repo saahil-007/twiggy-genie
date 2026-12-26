@@ -45,6 +45,7 @@ export interface SafeDishSummary {
   allergens: string[];
   pricePaise: number;
   prepMinutes: number;
+  etaMinutes?: number;
   rating: number;
   allowed: boolean;
   blockedCode?: string;
@@ -76,6 +77,9 @@ export interface CartView {
     diet: Diet;
     allergens: string[];
   };
+  profileBudgetPaise?: number | null;
+  exceedsProfileBudget?: boolean;
+  budgetWarning?: string | null;
 }
 
 export interface OrderPreview {
@@ -98,6 +102,9 @@ export interface OrderPreview {
     allergens: string[];
   };
   requiresAmountConfirmation: boolean;
+  profileBudgetPaise?: number | null;
+  exceedsProfileBudget?: boolean;
+  budgetWarning?: string | null;
 }
 
 export interface OrderTimelineEvent {
@@ -127,7 +134,7 @@ export interface McpTokenSummary {
   label: string;
   tokenPrefix: string;
   createdAt: string;
-  lastUsedAt: string | null;
+  lastUsedAt?: string | null;
   revokedAt: string | null;
 }
 

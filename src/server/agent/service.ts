@@ -11,6 +11,7 @@ import type {
   UserProfile,
 } from '../domain/types.ts';
 import {
+  detectUnderspecifiedFoodRequest,
   extractBlockedHolds,
   extractConfirmAmountRupees,
   extractSuggestedOptions,
@@ -103,7 +104,7 @@ export function buildGenieSystemPrompt(
     '3. If an active cart exists and the user asks to add, swap, or check an extra item (like "also add garlic naan"), ALWAYS call `get_menu` for the active cart `restaurant_id` FIRST. Never claim the kitchen lacks an item until you inspect its full menu. If the item is missing from that kitchen, say so explicitly and list up to 3 safe alternatives from that SAME kitchen (or ask if they want to switch kitchens).',
     '4. For "my usual" / "repeat my favorite", check past preference memory first, verify live availability via `get_menu`, or offer to add their usual safe dishes from that kitchen.',
     '5. If a bulk-quantity request (e.g. "10 paneer biryanis") has no exact match, search broader keywords (e.g. "paneer" or "biryani"). If total exceeds ₹2,000, add & preview or compute the ₹ total and state that orders above ₹2,000 require explicit rupee-amount confirmation.',
-    '6. Suggest at most 3 numbered options with price in ₹, ETA in minutes, and why each fits (factoring in meal slot/weather when relevant).',
+    '6. Suggest at most 3 numbered options with price in ₹, total delivery `eta_minutes` (never cite `prep_minutes` as the delivery ETA), and why each fits (factoring in meal slot/weather when relevant).',
     '7. For vague or underspecified requests with no specific dish or empty cart (e.g. "something nice", "make it two"), ask exactly ONE concise clarifying question ending with "?" before adding anything to the cart.',
     '8. If nothing fits, state clearly which filter blocked matches and offer ONLY to relax budget or delivery time — NEVER suggest relaxing diet or allergen restrictions.',
     '9. Understand both English and Hinglish naturally ("bina peanut", "teekha", "300 ke andar", "25 min mein"); keep ₹ prices and clear plain text (no markdown bloat or emoji).',
@@ -305,6 +306,43 @@ export class GenieService {
     let latestPreview: OrderPreview | null = null;
     let placedOrder: TrackedOrder | null = null;
 
+    const isDirectConfirmTurn = Boolean(
+      req.pendingConfirmationId &&
+        ((req.awaitingAmountConfirmation && extractConfirmAmountRupees(req.message) !== null) ||
+          (!req.awaitingAmountConfirmation && isPlainYesConfirmation(req.message))),
+    );
+
+    const activeCart = await this.opts.domain.viewCart(user.id);
+    if (!isDirectConfirmTurn) {
+      const clarifyQuestion = detectUnderspecifiedFoodRequest(req.message, activeCart);
+      if (clarifyQuestion) {
+        if (opts?.onTextDelta) {
+          opts.onTextDelta(clarifyQuestion);
+        }
+        return {
+          reply: clarifyQuestion,
+          chits,
+          options: [],
+          blockedHolds: [],
+          cart: activeCart,
+          preview: null,
+          placedOrder: null,
+          pendingConfirmationId: req.pendingConfirmationId ?? null,
+          awaitingAmountConfirmation: Boolean(
+            req.awaitingAmountConfirmation && req.pendingConfirmationId,
+          ),
+          sessionConstraints,
+          modelUsed: 'clarify-gate',
+          providerUsed: 'server',
+          usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+          latencyMs: Date.now() - turnStarted,
+          actualCostInr: 0,
+          estimatedListCostUsd: 0,
+          degraded: false,
+        };
+      }
+    }
+
     const mcpClient = await this.connectMcp(bearerToken);
 
     try {
@@ -489,12 +527,10 @@ export class GenieService {
       let usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
       let degraded = false;
 
-      const [activeCart, suggestions] = await Promise.all([
-        this.opts.domain.viewCart(user.id),
-        this.opts.domain
-          .getContextualSuggestions(user.id, { disableWeatherNetwork: Boolean(this.opts.models) })
-          .catch(() => null),
-      ]);
+      const suggestions = await this.opts.domain
+        .getContextualSuggestions(user.id, { disableWeatherNetwork: Boolean(this.opts.models) })
+        .catch(() => null);
+
       const systemPrompt = buildGenieSystemPrompt(
         user,
         sessionConstraints,
@@ -620,6 +656,12 @@ export class GenieService {
             allergens: user.allergens,
           },
           requiresAmountConfirmation: Boolean(p.requires_amount_confirmation),
+          profileBudgetPaise:
+            typeof p.profile_budget_rupees === 'number'
+              ? Math.round(p.profile_budget_rupees * 100)
+              : null,
+          exceedsProfileBudget: Boolean(p.exceeds_profile_budget),
+          budgetWarning: typeof p.budget_warning === 'string' ? p.budget_warning : null,
         };
       }
 

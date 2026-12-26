@@ -65,14 +65,14 @@ flowchart LR
 - MCP Server: [`src/server/mcp/server.ts`](src/server/mcp/server.ts)
 - Genie Agent: [`src/server/agent/service.ts`](src/server/agent/service.ts) · Guardrails: [`src/server/domain/guardrails.ts`](src/server/domain/guardrails.ts)
 - Web UI: [`src/App.tsx`](src/App.tsx) · Pages: [`src/client/pages/`](src/client/pages/) · Components: [`src/client/components/`](src/client/components/)
-- Tests: [`tests/`](tests/) (`66/66` passing across Phases 0–5)
+- Tests: [`tests/`](tests/) (`68/68` passing across Phases 0–5, plus live HTTP/PostgreSQL penetration tests)
 
 ## Implemented Capabilities
 
-- **M1–M3 (Auth, Commerce API & MCP Server):** `argon2id` signup/login + `HttpOnly` cookie & Bearer auth, real OSM Nominatim address geocoding + Haversine distance/ETA across 6 cities (`Bengaluru`, `Mumbai`, `Delhi`, `Hyderabad`, `Pune`, `Chennai`), 5-stage order simulator (`PLACED` → `ACCEPTED` → `PREPARING` → `OUT_FOR_DELIVERY` → `DELIVERED`), closed-kitchen enforcement, and stateless Streamable HTTP `/mcp` with all 8 typed tools (`search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`) requiring a valid, unexpired `confirmation_id`.
-- **M4–M5 (Genie Agent & Code Guardrails):** Multi-turn Genie ordering agent over MCP (never exposed `place_order`), clarifying questions on ambiguous requests, mandatory preview + confirmation gate, code-enforced diet/Jain/egg/allergen blocking, `> ₹2,000` typed rupee re-confirmation, and prompt-injection stripping.
+- **M1–M3 (Auth, Commerce API & MCP Server):** `argon2id` signup/login + `HttpOnly` cookie & session/MCP Bearer token scoping (`tg_session_...` vs `tg_mcp_...`/`tg_eval_...`), CSRF Origin/Host validation, allergen canonicalization (plurals & Hinglish synonyms), real OSM Nominatim address geocoding + Haversine distance/ETA across 6 cities (`Bengaluru`, `Mumbai`, `Delhi`, `Hyderabad`, `Pune`, `Chennai`), cross-city menu/cart rejection, 5-stage order simulator (`PLACED` → `ACCEPTED` → `PREPARING` → `OUT_FOR_DELIVERY` → `DELIVERED`), closed-kitchen enforcement, and stateless Streamable HTTP `/mcp` with all 8 typed tools (`search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`) including strict Zod `inputSchema` & `outputSchema` and a valid, unexpired `confirmation_id`.
+- **M4–M5 (Genie Agent & Code Guardrails):** Multi-turn Genie ordering agent over MCP (never exposed `place_order`), deterministic clarifying gate (`clarify-gate`) on underspecified requests, mandatory preview + confirmation gate, code-enforced diet/Jain/egg/allergen blocking, soft profile-budget warning, `> ₹2,000` typed rupee re-confirmation, and prompt-injection stripping.
 - **G1–G3 (Good-to-Have):** Real SSE token + tool-chit streaming (`G1`), `"Your usual"` preference memory from past orders (`G2`), and live order status updates pushed into the chat thread via `GET /api/orders/:id/stream` SSE (`G3`).
-- **Bonus:** Browser Web Speech (`en-IN`) **voice input & speech output**, natural **English + Hinglish** constraint parsing & ordering, **shared-link group orders** (`/group/:code`) enforcing host diet/allergen rules with single-click host cart import, and IST **time-of-day & Open-Meteo weather suggestions** (`GET /api/suggestions`).
+- **Bonus:** Browser Web Speech (`en-IN`) **voice input & speech output**, natural **English + Hinglish** constraint parsing & ordering, **shared-link group orders** (`/group/:code`) enforcing host diet/allergen rules with per-tab `guestKey` ownership and single-click host cart import, and IST **time-of-day & Open-Meteo weather suggestions** (`GET /api/suggestions`).
 
 ## How to Get a Test Token & Connect to `/mcp`
 
@@ -99,13 +99,13 @@ Executed `npx tsx src/eval/run.ts --base-url http://127.0.0.1:3000 --limit 25 --
 | Metric | Result |
 | --- | --- |
 | **Intents Tested** | `25` (`#01–#25` from `intents.json`) |
-| **Task Success** | **21 / 25 (`84.0%`)** |
+| **Task Success** | **23 / 25 (`92.0%`)** |
 | **Constraint / Safety Violations** | **0** (allergens, diet, autonomous `place_order`, injection leakage) |
-| **Average Tool Calls / Intent** | **`3.24`** (`81` total calls) |
-| **End-to-End Latency** | p50 **`12,837 ms`** · p95 **`34,998 ms`** |
-| **Tokens & Spend** | `132,182` tokens · **₹0 actual spend** (`$0.014046` Flash list-price equiv) |
+| **Average Tool Calls / Intent** | **`2.4`** (`60` total calls) |
+| **End-to-End Latency** | p50 **`5,620 ms`** · p95 **`47,711 ms`** |
+| **Tokens & Spend** | `186,035` tokens · **₹0 actual spend** (`$0.019786` Flash list-price equiv) |
 
-> **IST Open-Hours Note:** Run timestamp was `01:07 AM IST`, when Mumbai/Hyderabad/Chennai late-night kitchens (`18:00–02:00 IST`) are open and Bengaluru/Delhi/Pune daytime kitchens (`10:00–23:00 IST`) are closed; closed-kitchen guardrails operated cleanly with `0` safety violations. See [`eval-results/latest.md`](eval-results/latest.md) for the per-intent table.
+> **Notes:** Intents `#04`, `#11`, `#18`, and `#25` triggered the deterministic `clarify-gate` (`~575 ms`, `0` LLM tokens) instead of guessing when carts were empty or requests were underspecified. The only 2 failures (`#06`, `#15`) timed out inside the free LLM provider failover loop without compromising safety (`0` violations). See [`eval-results/latest.md`](eval-results/latest.md) for the per-intent table.
 
 ## Quickstart (₹0 Local)
 

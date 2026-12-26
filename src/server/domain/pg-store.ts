@@ -408,11 +408,12 @@ export class PostgresDomainStore implements DomainStore {
           `;
           for (const item of initialItems) {
             await q`
-              INSERT INTO group_order_items (group_order_id, guest_name, dish_id, quantity, unit_price_paise)
-              VALUES (${group.id}, ${item.guestName}, ${item.dishId}, ${item.quantity}, ${item.unitPricePaise})
+              INSERT INTO group_order_items (group_order_id, guest_name, guest_key, dish_id, quantity, unit_price_paise)
+              VALUES (${group.id}, ${item.guestName}, ${item.guestKey ?? ''}, ${item.dishId}, ${item.quantity}, ${item.unitPricePaise})
               ON CONFLICT (group_order_id, guest_name, dish_id) DO UPDATE SET
                 quantity = EXCLUDED.quantity,
-                unit_price_paise = EXCLUDED.unit_price_paise
+                unit_price_paise = EXCLUDED.unit_price_paise,
+                guest_key = COALESCE(NULLIF(EXCLUDED.guest_key, ''), group_order_items.guest_key)
             `;
           }
         },
@@ -445,6 +446,7 @@ export class PostgresDomainStore implements DomainStore {
             id: Number(i.id),
             groupOrderId: String(i.group_order_id),
             guestName: String(i.guest_name),
+            guestKey: i.guest_key ? String(i.guest_key) : undefined,
             dishId: String(i.dish_id),
             quantity: Number(i.quantity),
             unitPricePaise: Number(i.unit_price_paise),
@@ -461,11 +463,12 @@ export class PostgresDomainStore implements DomainStore {
             `;
           }
           await q`
-            INSERT INTO group_order_items (group_order_id, guest_name, dish_id, quantity, unit_price_paise)
-            VALUES (${groupOrderId}, ${item.guestName}, ${item.dishId}, ${item.quantity}, ${item.unitPricePaise})
+            INSERT INTO group_order_items (group_order_id, guest_name, guest_key, dish_id, quantity, unit_price_paise)
+            VALUES (${groupOrderId}, ${item.guestName}, ${item.guestKey ?? ''}, ${item.dishId}, ${item.quantity}, ${item.unitPricePaise})
             ON CONFLICT (group_order_id, guest_name, dish_id) DO UPDATE SET
               quantity = EXCLUDED.quantity,
-              unit_price_paise = EXCLUDED.unit_price_paise
+              unit_price_paise = EXCLUDED.unit_price_paise,
+              guest_key = COALESCE(NULLIF(EXCLUDED.guest_key, ''), group_order_items.guest_key)
           `;
         },
 

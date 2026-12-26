@@ -104,10 +104,17 @@ describe('Hardening: HttpOnly session cookie, active-cart edit prompt, geocode &
     const profileBody = (await profileRes.json()) as { user: { email: string } };
     expect(profileBody.user.email).toBe('cookie-user@example.com');
 
-    // Logout revokes session & clears cookie
-    const logoutRes = await app.request('/api/auth/logout', {
+    // Cookie mutation with no Origin/Referer/Sec-Fetch-Site must be blocked
+    const bareLogout = await app.request('/api/auth/logout', {
       method: 'POST',
       headers: { cookie: cookiePair },
+    });
+    expect(bareLogout.status).toBe(403);
+
+    // Same-origin logout revokes session & clears cookie
+    const logoutRes = await app.request('/api/auth/logout', {
+      method: 'POST',
+      headers: { cookie: cookiePair, origin: 'http://localhost' },
     });
     expect(logoutRes.status).toBe(200);
     const clearedCookie = logoutRes.headers.get('set-cookie') ?? '';
@@ -501,5 +508,214 @@ describe('Hardening: HttpOnly session cookie, active-cart edit prompt, geocode &
     expect(sseBody).toContain('event: chit');
     expect(sseBody).toContain('event: done');
     expect(sseBody.indexOf('event: chit')).toBeLessThan(sseBody.indexOf('event: done'));
+  });
+
+  it('enforces token privilege separation, cross-city block, negative query filter validation, group item ownership, and clarify gate', async () => {
+    const { domainStore, authStore } = makeFixtures();
+    domainStore.restaurants.set('r_mum', {
+      id: 'r_mum',
+      name: 'Mumbai Spice',
+      city: 'Mumbai',
+      cuisine: 'Coastal',
+      description: 'Fresh',
+      lat: 19.076,
+      lng: 72.8777,
+      rating: 4.5,
+      openHours: '00:00-23:59',
+      isOpen: true,
+      priceBand: 2,
+    });
+    domainStore.dishes.set('d_mum', {
+      id: 'd_mum',
+      restaurantId: 'r_mum',
+      name: 'Vada Pav',
+      vegType: 'veg',
+      jainFriendly: false,
+      spiceLevel: 2,
+      allergens: ['gluten'],
+      pricePaise: 9000,
+      prepMinutes: 10,
+      rating: 4.6,
+    });
+
+    const app = createApp({
+      authStore,
+      domainStore,
+      checkDb: async () => ({ status: 'connected' }),
+    });
+
+    const signup = await app.request('/api/auth/signup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        email: 'audit-hardening@example.com',
+        password: 'strongpassword1',
+        name: 'Audit Host',
+        addressText: 'MG Road, Bengaluru',
+        city: 'Bengaluru',
+        diet: 'veg',
+        allergens: ['peanuts', 'milk', 'tree nuts'],
+      }),
+    });
+    expect(signup.status).toBe(201);
+    const { token: sessionToken, user } = (await signup.json()) as {
+      token: string;
+      user: { allergens: string[] };
+    };
+    expect(user.allergens).toEqual(['dairy', 'peanut', 'tree_nut']);
+
+    // Mint MCP token and verify tokenPrefix is populated cleanly
+    const tokRes = await app.request('/api/tokens', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${sessionToken}` },
+      body: JSON.stringify({ label: 'Cursor' }),
+    });
+    expect(tokRes.status).toBe(201);
+    const { token: mcpToken } = (await tokRes.json()) as { token: string };
+
+    const listRes = await app.request('/api/tokens', {
+      headers: { authorization: `Bearer ${sessionToken}` },
+    });
+    const listBody = (await listRes.json()) as { tokens: Array<{ tokenPrefix: string }> };
+    expect(listBody.tokens[0].tokenPrefix).toMatch(/^tg_mcp_/);
+
+    // Privilege separation: MCP token cannot mint/list tokens, mutate profile, or create group orders
+    expect(
+      (await app.request('/api/tokens', { headers: { authorization: `Bearer ${mcpToken}` } })).status,
+    ).toBe(403);
+    expect(
+      (
+        await app.request('/api/profile', {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${mcpToken}` },
+          body: JSON.stringify({ diet: 'nonveg' }),
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await app.request('/api/group-orders', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${mcpToken}` },
+          body: JSON.stringify({ title: 'Blocked' }),
+        })
+      ).status,
+    ).toBe(403);
+
+    // Cross-city menu and cart addition blocked
+    expect(
+      (
+        await app.request('/api/restaurants/r_mum/menu', {
+          headers: { authorization: `Bearer ${sessionToken}` },
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await app.request('/api/cart/items', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${sessionToken}` },
+          body: JSON.stringify({ dishId: 'd_mum', quantity: 1 }),
+        })
+      ).status,
+    ).toBe(400);
+
+    // Negative query filter params rejected cleanly with 400
+    expect(
+      (
+        await app.request('/api/restaurants?max_price=-50&max_eta_min=-5', {
+          headers: { authorization: `Bearer ${sessionToken}` },
+        })
+      ).status,
+    ).toBe(400);
+
+    // Genie clarifying gate fires when cart is empty and user asks "make it two"
+    const emptyMakeItTwo = await app.request('/api/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${sessionToken}` },
+      body: JSON.stringify({ message: 'make it two' }),
+    });
+    expect(emptyMakeItTwo.status).toBe(200);
+    const emptyTwoBody = (await emptyMakeItTwo.json()) as { reply: string; modelUsed: string };
+    expect(emptyTwoBody.modelUsed).toBe('clarify-gate');
+    expect(emptyTwoBody.reply).toContain('?');
+
+    // Group order guestKey ownership, case-insensitivity, and double-import guard
+    const grpRes = await app.request('/api/group-orders', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${sessionToken}` },
+      body: JSON.stringify({ title: 'Team Pass' }),
+    });
+    const { group } = (await grpRes.json()) as { group: { shareCode: string } };
+
+    const gAdd1 = await app.request(`/api/group-orders/${group.shareCode}/items`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        guestName: 'Priya',
+        dishId: 'd_near',
+        quantity: 1,
+        guestKey: 'gk_priya_tab_1',
+      }),
+    });
+    expect(gAdd1.status).toBe(200);
+
+    // Same guest in different casing with same guestKey merges into single row cleanly
+    const gAdd2 = await app.request(`/api/group-orders/${group.shareCode}/items`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        guestName: 'priya',
+        dishId: 'd_near',
+        quantity: 2,
+        guestKey: 'gk_priya_tab_1',
+      }),
+    });
+    expect(gAdd2.status).toBe(200);
+    const gBody2 = (await gAdd2.json()) as { group: { lines: Array<{ quantity: number; guestName: string }> } };
+    expect(gBody2.group.lines).toHaveLength(1);
+    expect(gBody2.group.lines[0].quantity).toBe(2);
+
+    // Attacker without matching guestKey cannot remove Priya's item
+    const sabotage = await app.request(`/api/group-orders/${group.shareCode}/items`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        guestName: 'Priya',
+        dishId: 'd_near',
+        quantity: 0,
+        guestKey: 'gk_attacker_tab',
+      }),
+    });
+    expect(sabotage.status).toBe(403);
+
+    // Host imports once (200), second import fails (409)
+    expect(
+      (
+        await app.request(`/api/group-orders/${group.shareCode}/import`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${sessionToken}` },
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await app.request(`/api/group-orders/${group.shareCode}/import`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${sessionToken}` },
+        })
+      ).status,
+    ).toBe(409);
+
+    // Genie deterministic clarifying gate on underspecified requests
+    const vagueChat = await app.request('/api/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${sessionToken}` },
+      body: JSON.stringify({ message: 'something nice' }),
+    });
+    expect(vagueChat.status).toBe(200);
+    const vagueBody = (await vagueChat.json()) as { reply: string; modelUsed: string };
+    expect(vagueBody.modelUsed).toBe('clarify-gate');
+    expect(vagueBody.reply).toContain('?');
   });
 });

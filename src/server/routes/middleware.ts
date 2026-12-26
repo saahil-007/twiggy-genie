@@ -13,16 +13,34 @@ export const SESSION_COOKIE_NAME = 'tg_session';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
+function isProxyTrusted(): boolean {
+  return (
+    process.env.TRUST_PROXY === 'true' ||
+    process.env.RENDER === 'true' ||
+    process.env.NODE_ENV === 'test' ||
+    process.env.VITEST === 'true'
+  );
+}
+
 export function getClientIp(c: Context): string {
-  const forwarded = c.req.header('x-forwarded-for')?.split(',')[0]?.trim();
-  return forwarded || c.req.header('x-real-ip')?.trim() || 'local';
+  if (isProxyTrusted()) {
+    const forwarded = c.req.header('x-forwarded-for')?.split(',')[0]?.trim();
+    if (forwarded) return forwarded;
+    const realIp = c.req.header('x-real-ip')?.trim();
+    if (realIp) return realIp;
+  }
+  const incoming = (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)?.incoming;
+  const socketIp = incoming?.socket?.remoteAddress?.trim();
+  return socketIp || 'local';
 }
 
 function getExpectedHost(c: Context): string | null {
-  const xfHost = c.req.header('x-forwarded-host')?.split(',')[0]?.trim().toLowerCase();
-  if (xfHost) return xfHost;
   const host = c.req.header('host')?.trim().toLowerCase();
   if (host) return host;
+  if (isProxyTrusted()) {
+    const xfHost = c.req.header('x-forwarded-host')?.split(',')[0]?.trim().toLowerCase();
+    if (xfHost) return xfHost;
+  }
   try {
     return new URL(c.req.url).host.toLowerCase();
   } catch {
@@ -43,7 +61,9 @@ export function isTrustedCookieMutation(c: Context): boolean {
   if (SAFE_METHODS.has(c.req.method.toUpperCase())) return true;
 
   const secFetchSite = c.req.header('sec-fetch-site')?.trim().toLowerCase();
-  if (secFetchSite === 'cross-site') return false;
+  if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
+    return false;
+  }
 
   const expectedHost = getExpectedHost(c);
   if (!expectedHost) return false;
@@ -58,11 +78,15 @@ export function isTrustedCookieMutation(c: Context): boolean {
     return urlMatchesHost(referer, expectedHost);
   }
 
-  // Require either same-origin Origin/Referer or explicit X-Requested-With in browser contexts
-  if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
-    return false;
+  if (secFetchSite === 'same-origin') {
+    return true;
   }
-  return true;
+
+  if (c.req.header('x-requested-with')?.trim() === 'TwiggyPass') {
+    return true;
+  }
+
+  return false;
 }
 
 export function extractBearerToken(header: string | undefined): string | null {
@@ -83,6 +107,22 @@ export function extractSessionCookieToken(cookieHeader: string | undefined): str
     }
   }
   return null;
+}
+
+export async function resolveOptionalAuth(
+  c: Context,
+  authStore: AuthStore,
+  clock: () => Date = () => new Date(),
+): Promise<AuthResolution | null> {
+  const bearer = extractBearerToken(c.req.header('authorization'));
+  if (bearer) {
+    return authStore.resolveToken(hashToken(bearer), clock());
+  }
+  const cookieToken = extractSessionCookieToken(c.req.header('cookie'));
+  if (!cookieToken || !isTrustedCookieMutation(c)) {
+    return null;
+  }
+  return authStore.resolveToken(hashToken(cookieToken), clock());
 }
 
 export function requireAuth(
@@ -129,6 +169,24 @@ export function requireAuth(
     c.set('auth', resolved);
     c.set('rawToken', raw);
     c.set('authSource', authSource);
+    await next();
+  };
+}
+
+export function requireSessionAuth(): MiddlewareHandler<{ Variables: AppEnvVariables }> {
+  return async (c, next) => {
+    const auth = c.get('auth');
+    if (!auth || auth.tokenKind !== 'session') {
+      return c.json(
+        {
+          error: {
+            code: 'FORBIDDEN',
+            message: 'This action requires a web session token rather than an MCP or eval token.',
+          },
+        },
+        403,
+      );
+    }
     await next();
   };
 }

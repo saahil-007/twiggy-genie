@@ -2,7 +2,14 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AuthStore } from '../domain/auth.ts';
 import type { TwiggyDomainService } from '../domain/service.ts';
-import { getClientIp, handleRouteError, requireAuth, type AppEnvVariables } from './middleware.ts';
+import {
+  getClientIp,
+  handleRouteError,
+  requireAuth,
+  requireSessionAuth,
+  resolveOptionalAuth,
+  type AppEnvVariables,
+} from './middleware.ts';
 import { SlidingWindowRateLimiter } from './rate-limit.ts';
 
 const createGroupSchema = z.object({
@@ -13,6 +20,7 @@ const addGroupItemSchema = z.object({
   guestName: z.string().trim().min(1).max(40),
   dishId: z.string().min(1),
   quantity: z.number().int().min(0).max(50),
+  guestKey: z.string().trim().min(8).max(128).optional(),
 });
 
 export function createGroupRoutes(deps: {
@@ -23,12 +31,13 @@ export function createGroupRoutes(deps: {
 }) {
   const app = new Hono<{ Variables: AppEnvVariables }>();
   const authMiddleware = requireAuth(deps.authStore, deps.clock);
+  const sessionOnly = requireSessionAuth();
   const clock = deps.clock ?? (() => new Date());
   const limiter =
     deps.rateLimiter ??
     new SlidingWindowRateLimiter({ windowMs: 60_000, maxRequests: 60 });
 
-  app.post('/api/group-orders', authMiddleware, async (c) => {
+  app.post('/api/group-orders', authMiddleware, sessionOnly, async (c) => {
     const { userId } = c.get('auth');
     const body = await c.req.json().catch(() => ({}));
     const parsed = createGroupSchema.safeParse(body);
@@ -92,8 +101,12 @@ export function createGroupRoutes(deps: {
         400,
       );
     }
+    const actor = await resolveOptionalAuth(c, deps.authStore, clock);
     try {
-      const group = await deps.domain.addGroupOrderItem(c.req.param('code'), parsed.data);
+      const group = await deps.domain.addGroupOrderItem(c.req.param('code'), {
+        ...parsed.data,
+        actorUserId: actor?.userId ?? null,
+      });
       return c.json({ group });
     } catch (err) {
       return handleRouteError(c, err);

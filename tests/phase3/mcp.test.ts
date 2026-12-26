@@ -159,6 +159,10 @@ describe('Phase 3 MCP server (/mcp) over Streamable HTTP (modern & legacy)', () 
         expect(byName.get(mut)?.annotations?.readOnlyHint).toBe(false);
         expect(byName.get(mut)?.annotations?.destructiveHint).toBe(false);
       }
+      for (const tool of tools) {
+        expect(tool.outputSchema).toBeDefined();
+        expect(tool.outputSchema?.type).toBe('object');
+      }
     } finally {
       await client.close();
     }

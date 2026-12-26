@@ -95,6 +95,11 @@ export function ConfirmStub({ preview, onConfirm, onRefreshPreview, busy }: Conf
         </div>
       ) : (
         <div className="mt-4">
+          {preview.exceedsProfileBudget && preview.budgetWarning && (
+            <p className="mb-3 border border-[var(--haldi)] bg-[var(--steel)] px-3 py-2 text-xs text-[var(--ink)]">
+              Note: {preview.budgetWarning}
+            </p>
+          )}
           {preview.requiresAmountConfirmation && (
             <div className="mb-3 border border-[var(--haldi)] bg-[var(--paper)] p-3">
               <label

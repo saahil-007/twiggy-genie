@@ -16,6 +16,20 @@ const placeOrderSchema = z.object({
   confirmAmountPaise: z.number().int().positive().optional(),
 });
 
+const restaurantQuerySchema = z.object({
+  query: z.string().trim().max(120).optional(),
+  cuisine: z.string().trim().max(60).optional(),
+  veg: z.enum(['true', 'false']).optional(),
+  max_price: z.coerce.number().positive().max(100_000).optional(),
+  max_price_paise: z.coerce.number().int().positive().max(10_000_000).optional(),
+  min_rating: z.coerce.number().min(0).max(5).optional(),
+  max_eta_min: z.coerce.number().positive().max(240).optional(),
+  spice: z.coerce.number().min(0).max(5).optional(),
+  limit: z.coerce.number().int().min(1).max(25).optional(),
+  sort: z.enum(['rating', 'distance']).optional(),
+  include_closed: z.enum(['true', 'false']).optional(),
+});
+
 export function createCommerceRoutes(deps: {
   authStore: AuthStore;
   domain: TwiggyDomainService;
@@ -40,28 +54,47 @@ export function createCommerceRoutes(deps: {
 
   app.get('/api/restaurants', authMiddleware, async (c) => {
     const { userId } = c.get('auth');
-    const q = c.req.query();
-    const excludeAllergens = q.exclude_allergens
-      ? q.exclude_allergens.split(',').map((s) => s.trim()).filter(Boolean)
+    const raw = c.req.query();
+    const cleanedQuery = Object.fromEntries(
+      Object.entries(raw).filter(([, v]) => v !== undefined && v !== ''),
+    );
+    const parsedQuery = restaurantQuerySchema.safeParse(cleanedQuery);
+    if (!parsedQuery.success) {
+      return c.json(
+        {
+          error: {
+            code: 'VALIDATION_ERROR',
+            message: 'Invalid restaurant search filter values',
+            details: parsedQuery.error.flatten(),
+          },
+        },
+        400,
+      );
+    }
+
+    const q = parsedQuery.data;
+    const excludeAllergens = raw.exclude_allergens
+      ? raw.exclude_allergens.split(',').map((s) => s.trim()).filter(Boolean)
       : undefined;
 
-    const maxPricePaise = q.max_price_paise
-      ? Number(q.max_price_paise)
-      : q.max_price
-        ? Math.round(Number(q.max_price) * 100)
-        : undefined;
+    const maxPricePaise =
+      q.max_price_paise !== undefined
+        ? q.max_price_paise
+        : q.max_price !== undefined
+          ? Math.round(q.max_price * 100)
+          : undefined;
 
     try {
       const results = await deps.domain.searchRestaurants(userId, {
         query: q.query || undefined,
         cuisine: q.cuisine || undefined,
         veg: q.veg === 'true' ? true : undefined,
-        maxPricePaise: Number.isFinite(maxPricePaise) ? maxPricePaise : undefined,
-        minRating: q.min_rating ? Number(q.min_rating) : undefined,
-        maxEtaMin: q.max_eta_min ? Number(q.max_eta_min) : undefined,
-        spice: q.spice ? Number(q.spice) : undefined,
+        maxPricePaise,
+        minRating: q.min_rating,
+        maxEtaMin: q.max_eta_min,
+        spice: q.spice,
         excludeAllergens,
-        limit: q.limit ? Number(q.limit) : undefined,
+        limit: q.limit,
         sort: q.sort === 'distance' ? 'distance' : 'rating',
         includeClosed: q.include_closed === 'true',
       });

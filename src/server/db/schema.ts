@@ -53,6 +53,7 @@ export const mcpTokens = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
     label: text('label').notNull().default('default'),
+    tokenPrefix: text('token_prefix').notNull().default(''),
     tokenHash: text('token_hash').notNull().unique(),
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -257,6 +258,7 @@ export const groupOrderItems = pgTable(
       .notNull()
       .references(() => groupOrders.id, { onDelete: 'cascade' }),
     guestName: text('guest_name').notNull(),
+    guestKey: text('guest_key').notNull().default(''),
     dishId: text('dish_id')
       .notNull()
       .references(() => dishes.id, { onDelete: 'cascade' }),

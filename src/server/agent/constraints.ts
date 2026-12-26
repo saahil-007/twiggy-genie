@@ -1,3 +1,5 @@
+import { canonicalizeAllergenToken } from '../domain/guardrails.ts';
+import type { CartView } from '../domain/types.ts';
 import type {
   BlockedHold,
   GenieOption,
@@ -108,16 +110,37 @@ const KNOWN_ALLERGENS = [
 ] as const;
 
 function normalizeAllergenToken(raw: string): string {
-  const lower = raw.toLowerCase().trim();
-  if (lower === 'peanuts' || lower === 'moongfali' || lower === 'mungfali') return 'peanut';
-  if (lower === 'eggs' || lower === 'anda') return 'egg';
-  if (lower === 'soya') return 'soy';
-  if (lower === 'milk' || lower === 'doodh') return 'dairy';
-  if (lower === 'wheat' || lower === 'maida') return 'gluten';
-  if (lower === 'tree nut' || lower === 'nuts' || lower === 'kaju' || lower === 'badam') return 'tree_nut';
-  if (lower === 'prawn' || lower === 'prawns') return 'shellfish';
-  if (lower === 'til') return 'sesame';
-  return lower;
+  return canonicalizeAllergenToken(raw) ?? raw.toLowerCase().trim();
+}
+
+export function detectUnderspecifiedFoodRequest(
+  message: string,
+  activeCart?: Pick<CartView, 'lines'> | null,
+): string | null {
+  const cleaned = message
+    .trim()
+    .toLowerCase()
+    .replace(/[.!?]+$/g, '')
+    .replace(/\s+/g, ' ');
+  if (!cleaned) return null;
+
+  const isEmptyCartFollowup =
+    /^(?:make\s+it\s+(?:two|three|four|2|3|4)|double\s+it|add\s+(?:one|two|1|2)\s+more|same\s+again|do\s+kar\s+do|ek\s+aur)$/i.test(
+      cleaned,
+    );
+  if (isEmptyCartFollowup && (!activeCart || activeCart.lines.length === 0)) {
+    return 'Your cart is currently empty — which dish or cuisine would you like to add?';
+  }
+
+  const isVagueOpenPrompt =
+    /^(?:something\s+(?:nice|good|tasty|warm|comforting|else)|anything(?:\s+good|\s+nice)?|surprise\s+me|order\s+(?:some\s+)?food|what\s+should\s+i\s+(?:eat|order)|kuch\s+(?:accha|bhi|badiya|badhiya)|kuch\s+khana\s+(?:order\s+)?(?:karo|kar\s+do))$/i.test(
+      cleaned,
+    );
+  if (isVagueOpenPrompt) {
+    return 'What cuisine, dish, or price range are you in the mood for right now (for example biryani, dosa, chaat, or under ₹300)?';
+  }
+
+  return null;
 }
 
 export function extractTypedConstraints(message: string): SessionConstraintExtract {
@@ -309,7 +332,7 @@ export function extractSuggestedOptions(chits: ToolChit[], replyText?: string): 
       for (const r of out.restaurants as Array<Record<string, unknown>>) {
         const restId = String(r.id ?? '');
         const restName = sanitizeUntrustedText(String(r.name ?? ''), 60);
-        const eta = Number(r.eta_minutes ?? 30);
+        const restEta = Number(r.eta_minutes ?? 30);
         const dishes = Array.isArray(r.dishes) ? (r.dishes as Array<Record<string, unknown>>) : [];
         for (const d of dishes) {
           const dishId = String(d.id ?? '');
@@ -318,6 +341,7 @@ export function extractSuggestedOptions(chits: ToolChit[], replyText?: string): 
           const spiceLevel = Number(d.spice_level ?? 0);
           const vegType = (d.veg_type as 'veg' | 'egg' | 'nonveg') ?? 'veg';
           const jainFriendly = Boolean(d.jain_friendly);
+          const dishEta = Number(d.eta_minutes ?? restEta);
           const whyParts: string[] = [
             jainFriendly ? 'Jain-safe' : vegType === 'veg' ? 'Veg' : vegType === 'egg' ? 'Eggetarian' : 'Non-veg',
           ];
@@ -331,7 +355,7 @@ export function extractSuggestedOptions(chits: ToolChit[], replyText?: string): 
             vegType,
             jainFriendly,
             priceRupees: Number(d.price_rupees ?? 0),
-            etaMinutes: eta,
+            etaMinutes: dishEta,
             spiceLevel,
             whyFits: whyParts.join(' · '),
           });
@@ -343,7 +367,7 @@ export function extractSuggestedOptions(chits: ToolChit[], replyText?: string): 
       const rest = out.restaurant as Record<string, unknown>;
       const restId = String(rest.id ?? '');
       const restName = sanitizeUntrustedText(String(rest.name ?? ''), 60);
-      const eta = Number(rest.eta_minutes ?? 30);
+      const restEta = Number(rest.eta_minutes ?? 30);
       for (const d of out.dishes as Array<Record<string, unknown>>) {
         const dishId = String(d.id ?? '');
         if (!dishId || seenDishIds.has(dishId) || d.allowed !== true) continue;
@@ -351,6 +375,7 @@ export function extractSuggestedOptions(chits: ToolChit[], replyText?: string): 
         const spiceLevel = Number(d.spice_level ?? 0);
         const vegType = (d.veg_type as 'veg' | 'egg' | 'nonveg') ?? 'veg';
         const jainFriendly = Boolean(d.jain_friendly);
+        const dishEta = Number(d.eta_minutes ?? restEta);
         pool.push({
           index: pool.length + 1,
           restaurantId: restId,
@@ -360,7 +385,7 @@ export function extractSuggestedOptions(chits: ToolChit[], replyText?: string): 
           vegType,
           jainFriendly,
           priceRupees: Number(d.price_rupees ?? 0),
-          etaMinutes: eta,
+          etaMinutes: dishEta,
           spiceLevel,
           whyFits: jainFriendly ? 'Jain-safe' : vegType === 'veg' ? 'Veg match' : 'Matches profile',
         });

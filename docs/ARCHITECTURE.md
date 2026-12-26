@@ -143,12 +143,12 @@ flowchart LR
 | Entrypoint | [`server.ts`](../server.ts) | Boots Hono, seeds Postgres on startup if empty, mounts Vite dev middleware or serves `dist/` |
 | App factory | [`src/server/app.ts`](../src/server/app.ts) | Wires `/api/health`, auth, commerce, `/mcp`, and `/api/chat` |
 | Database | [`src/server/db/`](../src/server/db/) | Drizzle schema, `pg_trgm` indexes, Neon/Docker Postgres connection, dataset seeder |
-| Domain & Guardrails | [`src/server/domain/`](../src/server/domain/) | `TwiggyDomainService`, deterministic diet/Jain/egg/allergen/`₹2,000` rules, `argon2id` auth, hashed MCP tokens, order simulator |
-| MCP Server | [`src/server/mcp/server.ts`](../src/server/mcp/server.ts) | Stateless Streamable HTTP `/mcp` via `@modelcontextprotocol/server` v2 exposing 8 tools with annotations |
-| Genie Agent | [`src/server/agent/`](../src/server/agent/) | Provider failover, constraint extraction, tool loop cap, `OptionRow` matching |
-| Routes | [`src/server/routes/`](../src/server/routes/) | Auth/eval token (sliding-window rate limit), REST commerce, SSE chat |
-| Web UI | [`src/client/`](../src/client/) | Kitchen Pass pages (`/`, `/signup`, `/login`, `/profile`, `/chat`, `/orders`, `/connect`) & Ticket/ConfirmStub/Tiffin components |
-| Tests | [`tests/`](../tests/) | 50 Vitest unit, guardrail, concurrency, REST, MCP, and Genie agent tests |
+| Domain & Guardrails | [`src/server/domain/`](../src/server/domain/) | `TwiggyDomainService`, canonical allergen/diet/Jain/egg/`₹2,000` rules, `argon2id` auth, prefixed hashed MCP tokens, group-order `guestKey` ownership, order simulator |
+| MCP Server | [`src/server/mcp/server.ts`](../src/server/mcp/server.ts) | Stateless Streamable HTTP `/mcp` via `@modelcontextprotocol/server` v2 exposing 8 tools with Zod `inputSchema`, `outputSchema`, and annotations |
+| Genie Agent | [`src/server/agent/`](../src/server/agent/) | Provider failover, constraint extraction, deterministic clarifying gate, tool loop cap, `OptionRow` matching |
+| Routes | [`src/server/routes/`](../src/server/routes/) | Auth/eval token (socket/proxy-aware sliding-window rate limits & CSRF checks), REST commerce (strict Zod query filters), group orders, SSE chat |
+| Web UI | [`src/client/`](../src/client/) | Kitchen Pass pages (`/`, `/signup`, `/login`, `/profile`, `/chat`, `/orders`, `/connect`, `/group/:code`) & Ticket/ConfirmStub/Tiffin components |
+| Tests | [`tests/`](../tests/) | `68/68` Vitest unit, guardrail, concurrency, security hardening, REST, MCP, and Genie agent tests |
 
 ---
 

@@ -48,6 +48,70 @@ function paiseToRupees(paise: number): number {
   return Math.round(paise) / 100;
 }
 
+const DishSummaryOutputSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  veg_type: z.enum(['veg', 'egg', 'nonveg']),
+  jain_friendly: z.boolean(),
+  spice_level: z.number(),
+  allergens: z.array(z.string()),
+  price_rupees: z.number(),
+  price_paise: z.number(),
+  prep_minutes: z.number(),
+  eta_minutes: z.number().optional(),
+  rating: z.number(),
+  allowed: z.boolean(),
+  blocked_reason: z.string().nullable(),
+});
+
+const RestaurantSummaryOutputSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  city: z.string(),
+  cuisine: z.string(),
+  rating: z.number(),
+  open_hours: z.string(),
+  open_now: z.boolean(),
+  price_band: z.number(),
+  eta_minutes: z.number(),
+  distance_km: z.number().optional(),
+});
+
+const ConstraintsOutputSchema = z.object({
+  diet: z.enum(['veg', 'jain', 'eggetarian', 'nonveg']),
+  allergens: z.array(z.string()),
+  maxPricePaise: z.number().optional(),
+  maxEtaMin: z.number().optional(),
+});
+
+const CartLineOutputSchema = z.object({
+  dish_id: z.string(),
+  name: z.string(),
+  quantity: z.number(),
+  unit_price_rupees: z.number(),
+  line_total_rupees: z.number(),
+  veg_type: z.enum(['veg', 'egg', 'nonveg']),
+  jain_friendly: z.boolean(),
+  allergens: z.array(z.string()),
+});
+
+const CartOutputSchema = z.object({
+  restaurant_id: z.string().nullable(),
+  restaurant_name: z.string().nullable(),
+  lines: z.array(CartLineOutputSchema),
+  total_rupees: z.number(),
+  total_paise: z.number(),
+  constraints: ConstraintsOutputSchema,
+  profile_budget_rupees: z.number().nullable(),
+  exceeds_profile_budget: z.boolean(),
+  budget_warning: z.string().nullable(),
+});
+
+const TimelineEventOutputSchema = z.object({
+  status: z.enum(['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED']),
+  occurred_at: z.string(),
+});
+
 export function createTwiggyMcpServer(userId: string, domain: TwiggyDomainService): McpServer {
   const server = new McpServer({
     name: 'twiggy-genie',
@@ -71,6 +135,13 @@ export function createTwiggyMcpServer(userId: string, domain: TwiggyDomainServic
         exclude_allergens: z.array(z.string()).optional().describe('Additional allergens to exclude'),
         limit: z.number().int().min(1).max(25).optional().describe('Max restaurants to return'),
         sort: z.enum(['rating', 'distance']).optional().describe('Sort kitchens by rating or distance'),
+      }),
+      outputSchema: z.object({
+        restaurants: z.array(
+          RestaurantSummaryOutputSchema.extend({
+            dishes: z.array(DishSummaryOutputSchema),
+          }),
+        ),
       }),
       annotations: {
         title: 'Search Restaurants',
@@ -117,6 +188,7 @@ export function createTwiggyMcpServer(userId: string, domain: TwiggyDomainServic
               price_rupees: paiseToRupees(d.pricePaise),
               price_paise: d.pricePaise,
               prep_minutes: d.prepMinutes,
+              ...(d.etaMinutes !== undefined ? { eta_minutes: d.etaMinutes } : {}),
               rating: d.rating,
               allowed: d.allowed,
               blocked_reason: d.blockedReason,
@@ -136,6 +208,10 @@ export function createTwiggyMcpServer(userId: string, domain: TwiggyDomainServic
       description: 'Fetch a restaurant menu with per-dish dietary and allergen safety verdicts.',
       inputSchema: z.object({
         restaurant_id: z.string().min(1).describe('Restaurant ID (e.g. R001)'),
+      }),
+      outputSchema: z.object({
+        restaurant: RestaurantSummaryOutputSchema,
+        dishes: z.array(DishSummaryOutputSchema),
       }),
       annotations: {
         title: 'Get Restaurant Menu',
@@ -171,6 +247,7 @@ export function createTwiggyMcpServer(userId: string, domain: TwiggyDomainServic
             price_rupees: paiseToRupees(d.pricePaise),
             price_paise: d.pricePaise,
             prep_minutes: d.prepMinutes,
+            ...(d.etaMinutes !== undefined ? { eta_minutes: d.etaMinutes } : {}),
             rating: d.rating,
             allowed: d.allowed,
             blocked_reason: d.blockedReason,
@@ -187,13 +264,14 @@ export function createTwiggyMcpServer(userId: string, domain: TwiggyDomainServic
     {
       title: 'Add To Cart',
       description:
-        'Set dish quantity in cart (0 removes the line). Rejects unsafe dishes, closed restaurants, and cross-restaurant conflicts unless replace_cart is true.',
+        'Set dish quantity in cart (0 removes the line). Rejects unsafe dishes, closed restaurants, cross-city kitchens, and cross-restaurant conflicts unless replace_cart is true.',
       inputSchema: z.object({
         dish_id: z.string().min(1).describe('Dish ID (e.g. D0001)'),
         quantity: z.number().int().min(0).max(99).describe('Desired quantity (0 removes item)'),
         exclude_allergens: z.array(z.string()).optional().describe('Session allergen exclusions'),
         replace_cart: z.boolean().optional().describe('Replace items from another restaurant'),
       }),
+      outputSchema: CartOutputSchema,
       annotations: {
         title: 'Add To Cart',
         readOnlyHint: false,
@@ -223,6 +301,7 @@ export function createTwiggyMcpServer(userId: string, domain: TwiggyDomainServic
       title: 'View Cart',
       description: 'Inspect current cart items, total, and active dietary/allergen constraints.',
       inputSchema: z.object({}),
+      outputSchema: CartOutputSchema,
       annotations: {
         title: 'View Cart',
         readOnlyHint: true,
@@ -248,6 +327,33 @@ export function createTwiggyMcpServer(userId: string, domain: TwiggyDomainServic
       description:
         'Validate cart guardrails and generate a 5-minute single-use confirmation_id with server-computed total and ETA.',
       inputSchema: z.object({}),
+      outputSchema: z.object({
+        confirmation_id: z.string(),
+        expires_at: z.string(),
+        restaurant_id: z.string(),
+        restaurant_name: z.string(),
+        lines: z.array(
+          z.object({
+            dish_id: z.string(),
+            name: z.string(),
+            quantity: z.number(),
+            unit_price_rupees: z.number(),
+            line_total_rupees: z.number(),
+          }),
+        ),
+        total_rupees: z.number(),
+        total_paise: z.number(),
+        eta_minutes: z.number(),
+        address: z.string(),
+        constraints: z.object({
+          diet: z.enum(['veg', 'jain', 'eggetarian', 'nonveg']),
+          allergens: z.array(z.string()),
+        }),
+        requires_amount_confirmation: z.boolean(),
+        profile_budget_rupees: z.number().nullable(),
+        exceeds_profile_budget: z.boolean(),
+        budget_warning: z.string().nullable(),
+      }),
       annotations: {
         title: 'Preview Order',
         readOnlyHint: false,
@@ -277,6 +383,12 @@ export function createTwiggyMcpServer(userId: string, domain: TwiggyDomainServic
           address: preview.addressText,
           constraints: preview.constraints,
           requires_amount_confirmation: preview.requiresAmountConfirmation,
+          profile_budget_rupees:
+            typeof preview.profileBudgetPaise === 'number'
+              ? paiseToRupees(preview.profileBudgetPaise)
+              : null,
+          exceeds_profile_budget: Boolean(preview.exceedsProfileBudget),
+          budget_warning: preview.budgetWarning ?? null,
         });
       } catch (err) {
         return errorResult(err);
@@ -297,6 +409,15 @@ export function createTwiggyMcpServer(userId: string, domain: TwiggyDomainServic
           .positive()
           .optional()
           .describe('Exact order total in rupees (required when total exceeds ₹2,000)'),
+      }),
+      outputSchema: z.object({
+        order_id: z.string(),
+        restaurant_id: z.string(),
+        status: z.enum(['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED']),
+        total_rupees: z.number(),
+        total_paise: z.number(),
+        eta_minutes: z.number(),
+        address: z.string(),
       }),
       annotations: {
         title: 'Place Order',
@@ -336,6 +457,16 @@ export function createTwiggyMcpServer(userId: string, domain: TwiggyDomainServic
       inputSchema: z.object({
         order_id: z.string().min(1).describe('Order ID returned by place_order'),
       }),
+      outputSchema: z.object({
+        order_id: z.string(),
+        restaurant_id: z.string(),
+        status: z.enum(['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED']),
+        eta_minutes: z.number(),
+        total_rupees: z.number(),
+        total_paise: z.number(),
+        address: z.string(),
+        timeline: z.array(TimelineEventOutputSchema),
+      }),
       annotations: {
         title: 'Track Order',
         readOnlyHint: true,
@@ -373,6 +504,11 @@ export function createTwiggyMcpServer(userId: string, domain: TwiggyDomainServic
       description: 'Cancel an order if it is still PLACED or ACCEPTED.',
       inputSchema: z.object({
         order_id: z.string().min(1).describe('Order ID to cancel'),
+      }),
+      outputSchema: z.object({
+        order_id: z.string(),
+        status: z.enum(['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED']),
+        timeline: z.array(TimelineEventOutputSchema),
       }),
       annotations: {
         title: 'Cancel Order',
@@ -419,6 +555,12 @@ function formatCartOutput(cart: Awaited<ReturnType<TwiggyDomainService['viewCart
     total_rupees: paiseToRupees(cart.totalPaise),
     total_paise: cart.totalPaise,
     constraints: cart.constraints,
+    profile_budget_rupees:
+      typeof cart.profileBudgetPaise === 'number'
+        ? paiseToRupees(cart.profileBudgetPaise)
+        : null,
+    exceeds_profile_budget: Boolean(cart.exceedsProfileBudget),
+    budget_warning: cart.budgetWarning ?? null,
   };
 }
 

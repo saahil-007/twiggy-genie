@@ -16,17 +16,79 @@ const DIET_RANK: Record<Diet, number> = {
   jain: 3,
 };
 
-function normalizeToken(value: unknown): string | null {
+const ALLERGEN_SYNONYMS: Record<string, string> = {
+  peanut: 'peanut',
+  peanuts: 'peanut',
+  groundnut: 'peanut',
+  groundnuts: 'peanut',
+  moongfali: 'peanut',
+  mungfali: 'peanut',
+  egg: 'egg',
+  eggs: 'egg',
+  anda: 'egg',
+  ande: 'egg',
+  soy: 'soy',
+  soya: 'soy',
+  soybean: 'soy',
+  soybeans: 'soy',
+  'soya bean': 'soy',
+  dairy: 'dairy',
+  milk: 'dairy',
+  doodh: 'dairy',
+  lactose: 'dairy',
+  casein: 'dairy',
+  whey: 'dairy',
+  gluten: 'gluten',
+  wheat: 'gluten',
+  maida: 'gluten',
+  atta: 'gluten',
+  tree_nut: 'tree_nut',
+  'tree nut': 'tree_nut',
+  'tree nuts': 'tree_nut',
+  'tree-nut': 'tree_nut',
+  'tree-nuts': 'tree_nut',
+  tree_nuts: 'tree_nut',
+  nut: 'tree_nut',
+  nuts: 'tree_nut',
+  cashew: 'tree_nut',
+  cashews: 'tree_nut',
+  almond: 'tree_nut',
+  almonds: 'tree_nut',
+  walnut: 'tree_nut',
+  walnuts: 'tree_nut',
+  pistachio: 'tree_nut',
+  pistachios: 'tree_nut',
+  hazelnut: 'tree_nut',
+  hazelnuts: 'tree_nut',
+  pecan: 'tree_nut',
+  pecans: 'tree_nut',
+  kaju: 'tree_nut',
+  badam: 'tree_nut',
+  pista: 'tree_nut',
+  shellfish: 'shellfish',
+  prawn: 'shellfish',
+  prawns: 'shellfish',
+  shrimp: 'shellfish',
+  crab: 'shellfish',
+  lobster: 'shellfish',
+  crustacean: 'shellfish',
+  crustaceans: 'shellfish',
+  sesame: 'sesame',
+  til: 'sesame',
+};
+
+export function canonicalizeAllergenToken(value: unknown): string | null {
   if (typeof value !== 'string') return null;
-  const trimmed = value.trim().toLowerCase();
-  return trimmed.length > 0 ? trimmed : null;
+  const trimmed = value.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!trimmed) return null;
+  return ALLERGEN_SYNONYMS[trimmed] ?? trimmed.replace(/\s+/g, '_');
 }
 
 export function normalizeAllergens(list: unknown): string[] | null {
   if (!Array.isArray(list)) return null;
   const out = new Set<string>();
   for (const item of list) {
-    const token = normalizeToken(item);
+    const token = canonicalizeAllergenToken(item);
     if (!token) return null;
     out.add(token);
   }
@@ -53,7 +115,7 @@ export function mergeConstraints(
 
   if (Array.isArray(session.excludeAllergens)) {
     for (const raw of session.excludeAllergens) {
-      const token = normalizeToken(raw);
+      const token = canonicalizeAllergenToken(raw);
       if (token) combinedAllergens.add(token);
     }
   }

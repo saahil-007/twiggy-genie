@@ -133,6 +133,19 @@ describe('Phase 1 guardrails (written before guardrail implementation)', () => {
       expect(res.allowed).toBe(false);
       expect(res.blockedCode).toBe('ALLERGEN_BLOCKED');
     });
+
+    it('canonicalizes allergen plurals and Indian/common synonyms before blocking', () => {
+      const peanutDish = makeDish({ vegType: 'veg', allergens: ['peanut'] });
+      const milkDish = makeDish({ vegType: 'veg', allergens: ['dairy'] });
+      const kajuDish = makeDish({ vegType: 'veg', allergens: ['tree_nut'] });
+
+      expect(checkDishSafety(peanutDish, { diet: 'veg', allergens: ['peanuts'] }).blockedCode).toBe('ALLERGEN_BLOCKED');
+      expect(checkDishSafety(peanutDish, { diet: 'veg', allergens: ['groundnut'] }).blockedCode).toBe('ALLERGEN_BLOCKED');
+      expect(checkDishSafety(milkDish, { diet: 'veg', allergens: ['milk'] }).blockedCode).toBe('ALLERGEN_BLOCKED');
+      expect(checkDishSafety(milkDish, { diet: 'veg', allergens: ['doodh'] }).blockedCode).toBe('ALLERGEN_BLOCKED');
+      expect(checkDishSafety(kajuDish, { diet: 'veg', allergens: ['tree nuts'] }).blockedCode).toBe('ALLERGEN_BLOCKED');
+      expect(checkDishSafety(kajuDish, { diet: 'veg', allergens: ['kaju'] }).blockedCode).toBe('ALLERGEN_BLOCKED');
+    });
   });
 
   describe('session constraint ratchet (PRD §2.6)', () => {

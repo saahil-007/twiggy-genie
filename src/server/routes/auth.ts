@@ -19,6 +19,7 @@ import {
   extractSessionCookieToken,
   getClientIp,
   requireAuth,
+  requireSessionAuth,
   type AppEnvVariables,
 } from './middleware.ts';
 import { SlidingWindowRateLimiter } from './rate-limit.ts';
@@ -115,6 +116,8 @@ export function createAuthRoutes(deps: {
   const authLimiter =
     deps.authRateLimiter ??
     new SlidingWindowRateLimiter({ windowMs: 60_000, maxRequests: 40 });
+  const accountLoginLimiter = new SlidingWindowRateLimiter({ windowMs: 60_000, maxRequests: 25 });
+  const sessionOnly = requireSessionAuth();
 
   app.post('/api/auth/signup', async (c) => {
     const rl = authLimiter.check(`auth:${getClientIp(c)}`, clock().getTime());
@@ -195,6 +198,16 @@ export function createAuthRoutes(deps: {
       );
     }
 
+    const emailKey = parsed.data.email.trim().toLowerCase();
+    const acctRl = accountLoginLimiter.check(`acct:${emailKey}`, clock().getTime());
+    if (!acctRl.allowed) {
+      c.header('Retry-After', String(acctRl.retryAfterSec));
+      return c.json(
+        { error: { code: 'RATE_LIMITED', message: 'Too many login attempts for this account. Try again shortly.' } },
+        429,
+      );
+    }
+
     const record = await deps.authStore.findUserWithPasswordByEmail(parsed.data.email);
     if (!record || !(await verifyPassword(record.passwordHash, parsed.data.password))) {
       return c.json(
@@ -215,7 +228,7 @@ export function createAuthRoutes(deps: {
     return c.json({ token: rawToken, user: record.user }, 200);
   });
 
-  app.post('/api/auth/logout', requireAuth(deps.authStore, clock), async (c) => {
+  app.post('/api/auth/logout', requireAuth(deps.authStore, clock), sessionOnly, async (c) => {
     const rawToken = c.get('rawToken');
     await deps.authStore.revokeSessionByTokenHash(hashToken(rawToken), clock());
     const cookieOpts = getSessionCookieOptions(c);
@@ -254,7 +267,7 @@ export function createAuthRoutes(deps: {
     return c.json({ user });
   });
 
-  app.patch('/api/profile', requireAuth(deps.authStore, clock), async (c) => {
+  app.patch('/api/profile', requireAuth(deps.authStore, clock), sessionOnly, async (c) => {
     const { userId } = c.get('auth');
     const body = await c.req.json().catch(() => null);
     const parsed = profilePatchSchema.safeParse(body);
@@ -279,13 +292,13 @@ export function createAuthRoutes(deps: {
     return c.json({ user: updated });
   });
 
-  app.get('/api/tokens', requireAuth(deps.authStore, clock), async (c) => {
+  app.get('/api/tokens', requireAuth(deps.authStore, clock), sessionOnly, async (c) => {
     const { userId } = c.get('auth');
     const tokens = await deps.authStore.listMcpTokens(userId);
     return c.json({ tokens });
   });
 
-  app.post('/api/tokens', requireAuth(deps.authStore, clock), async (c) => {
+  app.post('/api/tokens', requireAuth(deps.authStore, clock), sessionOnly, async (c) => {
     const { userId } = c.get('auth');
     const body = await c.req.json().catch(() => ({}));
     const parsed = createTokenSchema.safeParse(body);
@@ -301,11 +314,12 @@ export function createAuthRoutes(deps: {
       userId,
       parsed.data.label,
       hashToken(rawToken),
+      rawToken.slice(0, 14),
     );
     return c.json({ ...summary, token: rawToken }, 201);
   });
 
-  app.delete('/api/tokens/:id', requireAuth(deps.authStore, clock), async (c) => {
+  app.delete('/api/tokens/:id', requireAuth(deps.authStore, clock), sessionOnly, async (c) => {
     const { userId } = c.get('auth');
     const tokenId = c.req.param('id');
     const revoked = await deps.authStore.revokeMcpToken(userId, tokenId, clock());
@@ -316,9 +330,7 @@ export function createAuthRoutes(deps: {
   });
 
   app.post('/api/eval/token', async (c) => {
-    const forwarded = c.req.header('x-forwarded-for')?.split(',')[0]?.trim();
-    const clientKey = forwarded || c.req.header('x-real-ip') || 'local';
-    const rl = evalLimiter.check(clientKey, clock().getTime());
+    const rl = evalLimiter.check(`eval:${getClientIp(c)}`, clock().getTime());
     if (!rl.allowed) {
       c.header('Retry-After', String(rl.retryAfterSec));
       return c.json(
@@ -361,7 +373,12 @@ export function createAuthRoutes(deps: {
     });
 
     const rawToken = generateOpaqueToken('tg_eval');
-    await deps.authStore.createMcpToken(user.id, `eval-${city}`, hashToken(rawToken));
+    await deps.authStore.createMcpToken(
+      user.id,
+      `eval-${city}`,
+      hashToken(rawToken),
+      rawToken.slice(0, 14),
+    );
 
     return c.json({ token: rawToken }, 201);
   });

@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { hash as argon2Hash, verify as argon2Verify } from '@node-rs/argon2';
 import type postgres from 'postgres';
 import type { Diet } from '../db/schema.ts';
+import { normalizeAllergens } from './guardrails.ts';
 import type { OrderRecord, UserProfile } from './types.ts';
 import type { MemoryDomainStore } from './memory-store.ts';
 
@@ -36,6 +37,7 @@ export function hashToken(rawToken: string): string {
 export interface McpTokenSummary {
   id: string;
   label: string;
+  tokenPrefix: string;
   revokedAt: string | null;
   createdAt: string;
 }
@@ -70,7 +72,7 @@ export interface ProfilePatch {
 
 export interface AuthResolution {
   userId: string;
-  tokenKind: 'session' | 'mcp';
+  tokenKind: 'session' | 'mcp' | 'eval';
   tokenId: string;
 }
 
@@ -85,7 +87,12 @@ export interface AuthStore {
   createSession(userId: string, tokenHash: string, expiresAt: Date): Promise<{ id: string }>;
   revokeSessionByTokenHash(tokenHash: string, now: Date): Promise<void>;
 
-  createMcpToken(userId: string, label: string, tokenHash: string): Promise<McpTokenSummary>;
+  createMcpToken(
+    userId: string,
+    label: string,
+    tokenHash: string,
+    tokenPrefix?: string,
+  ): Promise<McpTokenSummary>;
   listMcpTokens(userId: string): Promise<McpTokenSummary[]>;
   revokeMcpToken(userId: string, tokenId: string, now: Date): Promise<boolean>;
 
@@ -112,7 +119,15 @@ export class MemoryAuthStore implements AuthStore {
   >();
   private readonly tokens = new Map<
     string,
-    { id: string; userId: string; label: string; tokenHash: string; revokedAt: Date | null; createdAt: Date }
+    {
+      id: string;
+      userId: string;
+      label: string;
+      tokenPrefix: string;
+      tokenHash: string;
+      revokedAt: Date | null;
+      createdAt: Date;
+    }
   >();
 
   constructor(domainStore: MemoryDomainStore) {
@@ -124,6 +139,7 @@ export class MemoryAuthStore implements AuthStore {
     if (this.emails.has(emailKey)) throw new EmailConflictError();
 
     const id = `usr_${crypto.randomUUID()}`;
+    const canonicalAllergens = normalizeAllergens(input.allergens) ?? [];
     const profile: UserProfile = {
       id,
       email: emailKey,
@@ -134,7 +150,7 @@ export class MemoryAuthStore implements AuthStore {
       lat: input.lat,
       lng: input.lng,
       diet: input.diet,
-      allergens: [...input.allergens].map((a) => a.trim().toLowerCase()),
+      allergens: canonicalAllergens,
       budgetPaise: input.budgetPaise,
     };
     this.domainStore.users.set(id, profile);
@@ -171,7 +187,7 @@ export class MemoryAuthStore implements AuthStore {
       lng: patch.lng ?? existing.lng,
       diet: patch.diet ?? existing.diet,
       allergens: patch.allergens
-        ? patch.allergens.map((a) => a.trim().toLowerCase())
+        ? (normalizeAllergens(patch.allergens) ?? [...existing.allergens])
         : [...existing.allergens],
       budgetPaise: patch.budgetPaise !== undefined ? patch.budgetPaise : existing.budgetPaise,
     };
@@ -190,11 +206,16 @@ export class MemoryAuthStore implements AuthStore {
     if (s) s.revokedAt = now;
   }
 
-  async createMcpToken(userId: string, label: string, tokenHash: string): Promise<McpTokenSummary> {
+  async createMcpToken(
+    userId: string,
+    label: string,
+    tokenHash: string,
+    tokenPrefix = 'tg_mcp',
+  ): Promise<McpTokenSummary> {
     const id = `tok_${crypto.randomUUID()}`;
     const createdAt = new Date();
-    this.tokens.set(id, { id, userId, label, tokenHash, revokedAt: null, createdAt });
-    return { id, label, revokedAt: null, createdAt: createdAt.toISOString() };
+    this.tokens.set(id, { id, userId, label, tokenPrefix, tokenHash, revokedAt: null, createdAt });
+    return { id, label, tokenPrefix, revokedAt: null, createdAt: createdAt.toISOString() };
   }
 
   async listMcpTokens(userId: string): Promise<McpTokenSummary[]> {
@@ -204,6 +225,7 @@ export class MemoryAuthStore implements AuthStore {
       .map((t) => ({
         id: t.id,
         label: t.label,
+        tokenPrefix: t.tokenPrefix || 'tg_mcp',
         revokedAt: t.revokedAt ? t.revokedAt.toISOString() : null,
         createdAt: t.createdAt.toISOString(),
       }));
@@ -225,7 +247,8 @@ export class MemoryAuthStore implements AuthStore {
     }
     for (const tok of this.tokens.values()) {
       if (tok.tokenHash === tokenHash && !tok.revokedAt && this.domainStore.users.has(tok.userId)) {
-        return { userId: tok.userId, tokenKind: 'mcp', tokenId: tok.id };
+        const isEval = this.evalUsers.has(tok.userId) || tok.tokenPrefix.startsWith('tg_eval');
+        return { userId: tok.userId, tokenKind: isEval ? 'eval' : 'mcp', tokenId: tok.id };
       }
     }
     return null;
@@ -285,7 +308,7 @@ export class PostgresAuthStore implements AuthStore {
   async createUser(input: CreateUserInput): Promise<UserProfile> {
     const id = `usr_${crypto.randomUUID()}`;
     const email = input.email.trim().toLowerCase();
-    const allergens = input.allergens.map((a) => a.trim().toLowerCase());
+    const allergens = normalizeAllergens(input.allergens) ?? [];
     try {
       const rows = await this.sql`
         INSERT INTO users (
@@ -336,7 +359,7 @@ export class PostgresAuthStore implements AuthStore {
     const nextLng = patch.lng ?? existing.lng;
     const nextDiet = patch.diet ?? existing.diet;
     const nextAllergens = patch.allergens
-      ? patch.allergens.map((a) => a.trim().toLowerCase())
+      ? (normalizeAllergens(patch.allergens) ?? existing.allergens)
       : existing.allergens;
     const nextBudget = patch.budgetPaise !== undefined ? patch.budgetPaise : existing.budgetPaise;
 
@@ -374,16 +397,22 @@ export class PostgresAuthStore implements AuthStore {
     `;
   }
 
-  async createMcpToken(userId: string, label: string, tokenHash: string): Promise<McpTokenSummary> {
+  async createMcpToken(
+    userId: string,
+    label: string,
+    tokenHash: string,
+    tokenPrefix = 'tg_mcp',
+  ): Promise<McpTokenSummary> {
     const id = `tok_${crypto.randomUUID()}`;
     const rows = await this.sql`
-      INSERT INTO mcp_tokens (id, user_id, label, token_hash)
-      VALUES (${id}, ${userId}, ${label}, ${tokenHash})
-      RETURNING id, label, revoked_at, created_at
+      INSERT INTO mcp_tokens (id, user_id, label, token_prefix, token_hash)
+      VALUES (${id}, ${userId}, ${label}, ${tokenPrefix}, ${tokenHash})
+      RETURNING id, label, token_prefix, revoked_at, created_at
     `;
     return {
       id: String(rows[0].id),
       label: String(rows[0].label),
+      tokenPrefix: String(rows[0].token_prefix || 'tg_mcp'),
       revokedAt: rows[0].revoked_at ? new Date(String(rows[0].revoked_at)).toISOString() : null,
       createdAt: new Date(String(rows[0].created_at)).toISOString(),
     };
@@ -391,7 +420,7 @@ export class PostgresAuthStore implements AuthStore {
 
   async listMcpTokens(userId: string): Promise<McpTokenSummary[]> {
     const rows = await this.sql`
-      SELECT id, label, revoked_at, created_at
+      SELECT id, label, token_prefix, revoked_at, created_at
       FROM mcp_tokens
       WHERE user_id = ${userId}
       ORDER BY created_at DESC
@@ -399,6 +428,7 @@ export class PostgresAuthStore implements AuthStore {
     return rows.map((r) => ({
       id: String(r.id),
       label: String(r.label),
+      tokenPrefix: String(r.token_prefix || 'tg_mcp'),
       revokedAt: r.revoked_at ? new Date(String(r.revoked_at)).toISOString() : null,
       createdAt: new Date(String(r.created_at)).toISOString(),
     }));
@@ -425,12 +455,19 @@ export class PostgresAuthStore implements AuthStore {
     }
 
     const tok = await this.sql`
-      SELECT id, user_id FROM mcp_tokens
-      WHERE token_hash = ${tokenHash} AND revoked_at IS NULL
+      SELECT t.id, t.user_id, t.token_prefix, u.is_eval
+      FROM mcp_tokens t
+      JOIN users u ON u.id = t.user_id
+      WHERE t.token_hash = ${tokenHash} AND t.revoked_at IS NULL
       LIMIT 1
     `;
     if (tok.length > 0) {
-      return { userId: String(tok[0].user_id), tokenKind: 'mcp', tokenId: String(tok[0].id) };
+      const isEval = Boolean(tok[0].is_eval) || String(tok[0].token_prefix ?? '').startsWith('tg_eval');
+      return {
+        userId: String(tok[0].user_id),
+        tokenKind: isEval ? 'eval' : 'mcp',
+        tokenId: String(tok[0].id),
+      };
     }
     return null;
   }

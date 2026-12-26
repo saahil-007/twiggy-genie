@@ -1,10 +1,11 @@
 import crypto from 'node:crypto';
+import { hashToken } from './auth.ts';
 import {
   buildContextualPrompts,
   getCityWeather,
   getMealSlotInIst,
 } from './context.ts';
-import { computeEtaMinutes, computeTravelMinutes, haversineKm } from './eta.ts';
+import { CITY_CENTERS, computeEtaMinutes, computeTravelMinutes, haversineKm } from './eta.ts';
 import {
   checkDishSafety,
   isRestaurantOpen,
@@ -84,9 +85,16 @@ export class TwiggyDomainService {
       });
 
       const pairs = await tx.searchCityDishes(user.city, input.query);
+      const qLower = input.query?.trim().toLowerCase() ?? '';
       const grouped = new Map<
         string,
-        { restaurant: SafeRestaurantSummary; dishes: SafeDishSummary[]; maxRating: number }
+        {
+          restaurant: SafeRestaurantSummary;
+          dishes: SafeDishSummary[];
+          maxRating: number;
+          minEta: number;
+          relevance: number;
+        }
       >();
 
       for (const { restaurant, dish } of pairs) {
@@ -116,25 +124,59 @@ export class TwiggyDomainService {
           continue;
         }
 
+        const dishWithEta: SafeDishSummary = { ...safeDish, etaMinutes: eta };
+
+        let dishRelevance = 0;
+        if (qLower) {
+          const rName = restaurant.name.toLowerCase();
+          const dName = dish.name.toLowerCase();
+          const rCuisine = restaurant.cuisine.toLowerCase();
+          if (rName === qLower || dName === qLower) {
+            dishRelevance = 4;
+          } else if (rName.includes(qLower) || dName.includes(qLower)) {
+            dishRelevance = 3;
+          } else if (rCuisine.includes(qLower)) {
+            dishRelevance = 2;
+          } else {
+            dishRelevance = 1;
+          }
+        }
+
         let entry = grouped.get(restaurant.id);
         if (!entry) {
-          const restEta = computeEtaMinutes(15, user.lat, user.lng, restaurant.lat, restaurant.lng);
           const distKm = Math.round(haversineKm(user.lat, user.lng, restaurant.lat, restaurant.lng) * 10) / 10;
           entry = {
-            restaurant: toSafeRestaurantSummary(restaurant, restEta, now, distKm),
+            restaurant: toSafeRestaurantSummary(restaurant, eta, now, distKm),
             dishes: [],
             maxRating: restaurant.rating,
+            minEta: eta,
+            relevance: dishRelevance,
           };
           grouped.set(restaurant.id, entry);
+        } else {
+          if (eta < entry.minEta) {
+            entry.minEta = eta;
+            entry.restaurant.etaMinutes = eta;
+          }
+          if (dishRelevance > entry.relevance) {
+            entry.relevance = dishRelevance;
+          }
         }
-        entry.dishes.push(safeDish);
+        entry.dishes.push(dishWithEta);
       }
 
       const limit = Math.min(Math.max(input.limit ?? 10, 1), 25);
       return [...grouped.values()]
         .sort((a, b) => {
           if (input.sort === 'distance') {
-            return (a.restaurant.distanceKm ?? 9999) - (b.restaurant.distanceKm ?? 9999);
+            return (
+              (a.restaurant.distanceKm ?? 9999) - (b.restaurant.distanceKm ?? 9999) ||
+              b.relevance - a.relevance ||
+              b.maxRating - a.maxRating
+            );
+          }
+          if (qLower) {
+            return b.relevance - a.relevance || b.maxRating - a.maxRating;
           }
           return b.maxRating - a.maxRating;
         })
@@ -159,10 +201,21 @@ export class TwiggyDomainService {
       if (!restaurant) {
         throw new DomainError('NOT_FOUND', `Restaurant ${restaurantId} not found`, 'Pick a valid restaurant ID.');
       }
+      if (restaurant.city.toLowerCase() !== user.city.toLowerCase()) {
+        throw new DomainError(
+          'VALIDATION_ERROR',
+          `${restaurant.name} is in ${restaurant.city}, outside your delivery city ${user.city}`,
+          `Pick a restaurant in ${user.city} or update your delivery city in Profile.`,
+        );
+      }
 
       const cart = await tx.getCart(userId);
       const constraints = mergeConstraints(user, { excludeAllergens: cart.sessionAllergens });
       const dishRows = await tx.listDishesByRestaurant(restaurantId);
+      const dishesWithEta = dishRows.map((d) => ({
+        ...toSafeDishSummary(d, constraints),
+        etaMinutes: computeEtaMinutes(d.prepMinutes, user.lat, user.lng, restaurant.lat, restaurant.lng),
+      }));
       const avgPrep = dishRows.length
         ? Math.round(dishRows.reduce((acc, d) => acc + d.prepMinutes, 0) / dishRows.length)
         : 15;
@@ -171,7 +224,7 @@ export class TwiggyDomainService {
 
       return {
         restaurant: toSafeRestaurantSummary(restaurant, eta, now, distKm),
-        dishes: dishRows.map((d) => toSafeDishSummary(d, constraints)),
+        dishes: dishesWithEta,
       };
     });
   }
@@ -222,6 +275,13 @@ export class TwiggyDomainService {
           'RESTAURANT_CLOSED',
           `${restaurant?.name ?? 'Restaurant'} is currently closed`,
           'Pick an open restaurant.',
+        );
+      }
+      if (restaurant.city.toLowerCase() !== user.city.toLowerCase()) {
+        throw new DomainError(
+          'VALIDATION_ERROR',
+          `${restaurant.name} is in ${restaurant.city}, outside your delivery city ${user.city}`,
+          `Pick a dish from a kitchen in ${user.city}.`,
         );
       }
 
@@ -361,6 +421,15 @@ export class TwiggyDomainService {
         orderId: null,
       });
 
+      const profileBudgetPaise = user.budgetPaise ?? null;
+      const exceedsProfileBudget =
+        typeof profileBudgetPaise === 'number' &&
+        profileBudgetPaise > 0 &&
+        totalPaise > profileBudgetPaise;
+      const budgetWarning = exceedsProfileBudget
+        ? `Order total (₹${Math.round(totalPaise / 100)}) exceeds your saved default budget of ₹${Math.round(profileBudgetPaise / 100)}.`
+        : null;
+
       return {
         confirmationId,
         expiresAt: expiresAt.toISOString(),
@@ -372,6 +441,9 @@ export class TwiggyDomainService {
         addressText: user.addressText,
         constraints: { diet: constraints.diet, allergens: constraints.allergens },
         requiresAmountConfirmation,
+        profileBudgetPaise,
+        exceedsProfileBudget,
+        budgetWarning,
       };
     });
   }
@@ -600,7 +672,7 @@ export class TwiggyDomainService {
 
   private async buildCartView(
     tx: DomainTx,
-    user: { id: string; diet: CartView['constraints']['diet']; allergens: string[] },
+    user: { id: string; diet: CartView['constraints']['diet']; allergens: string[]; budgetPaise?: number | null },
     cart: StoredCart,
   ): Promise<CartView> {
     const constraints = mergeConstraints(user, { excludeAllergens: cart.sessionAllergens });
@@ -628,6 +700,15 @@ export class TwiggyDomainService {
       });
     }
 
+    const profileBudgetPaise = user.budgetPaise ?? null;
+    const exceedsProfileBudget =
+      typeof profileBudgetPaise === 'number' &&
+      profileBudgetPaise > 0 &&
+      totalPaise > profileBudgetPaise;
+    const budgetWarning = exceedsProfileBudget
+      ? `Cart total (₹${Math.round(totalPaise / 100)}) exceeds your saved default budget of ₹${Math.round(profileBudgetPaise / 100)}.`
+      : null;
+
     return {
       userId: user.id,
       restaurantId: cart.restaurantId,
@@ -635,6 +716,9 @@ export class TwiggyDomainService {
       lines,
       totalPaise,
       constraints,
+      profileBudgetPaise,
+      exceedsProfileBudget,
+      budgetWarning,
     };
   }
 
@@ -819,17 +903,18 @@ export class TwiggyDomainService {
       }
 
       await tx.createGroupOrder(group, initialItems);
-      return this.buildGroupOrderView(tx, group, initialItems);
+      return this.buildGroupOrderView(tx, group, initialItems, now);
     });
   }
 
   async getGroupOrderView(shareCode: string): Promise<GroupOrderView> {
+    const now = this.clock();
     return this.store.withTransaction(async (tx) => {
       const record = await tx.getGroupOrder(shareCode);
       if (!record) {
         throw new DomainError('NOT_FOUND', 'Group order link not found', 'Ask the host for a fresh share link.');
       }
-      return this.buildGroupOrderView(tx, record.group, record.items);
+      return this.buildGroupOrderView(tx, record.group, record.items, now);
     });
   }
 
@@ -844,10 +929,15 @@ export class TwiggyDomainService {
         throw new DomainError('NOT_FOUND', 'Group order link not found', 'Ask the host for a fresh share link.');
       }
       const { group, items } = record;
-      const view = await this.buildGroupOrderView(tx, group, items);
+      const view = await this.buildGroupOrderView(tx, group, items, now);
+      if (view.status !== 'OPEN') {
+        return { group: view, restaurants: [] };
+      }
+
       const host = await tx.getUser(group.hostUserId);
-      const baseLat = host?.lat ?? 12.9716;
-      const baseLng = host?.lng ?? 77.5946;
+      const cityCenter = CITY_CENTERS[group.city] ?? CITY_CENTERS.Bengaluru;
+      const baseLat = host?.lat ?? cityCenter.lat;
+      const baseLng = host?.lng ?? cityCenter.lng;
       const constraints = { diet: group.diet, allergens: group.allergens };
 
       const targetRestId = group.restaurantId ?? opts.restaurantId ?? null;
@@ -859,9 +949,14 @@ export class TwiggyDomainService {
         const rawDishes = await tx.listDishesByRestaurant(r.id);
         const safeDishes = rawDishes
           .filter((d) => !opts.query || d.name.toLowerCase().includes(opts.query.trim().toLowerCase()))
-          .map((d) => toSafeDishSummary(d, constraints))
+          .map((d) => ({
+            ...toSafeDishSummary(d, constraints),
+            etaMinutes: computeEtaMinutes(d.prepMinutes, baseLat, baseLng, r.lat, r.lng),
+          }))
           .filter((d) => d.allowed);
-        const eta = computeEtaMinutes(15, baseLat, baseLng, r.lat, r.lng);
+        const eta = safeDishes.length
+          ? Math.min(...safeDishes.map((d) => d.etaMinutes ?? 30))
+          : computeEtaMinutes(15, baseLat, baseLng, r.lat, r.lng);
         const distKm = Math.round(haversineKm(baseLat, baseLng, r.lat, r.lng) * 10) / 10;
         return {
           group: view,
@@ -877,25 +972,30 @@ export class TwiggyDomainService {
       const pairs = await tx.searchCityDishes(group.city, opts.query);
       const grouped = new Map<
         string,
-        { restaurant: SafeRestaurantSummary; dishes: SafeDishSummary[]; rating: number }
+        { restaurant: SafeRestaurantSummary; dishes: SafeDishSummary[]; rating: number; minEta: number }
       >();
       for (const { restaurant, dish } of pairs) {
         if (!isRestaurantOpen(restaurant, now)) continue;
         const safeDish = toSafeDishSummary(dish, constraints);
         if (!safeDish.allowed) continue;
+        const eta = computeEtaMinutes(dish.prepMinutes, baseLat, baseLng, restaurant.lat, restaurant.lng);
+        const dishWithEta: SafeDishSummary = { ...safeDish, etaMinutes: eta };
         let entry = grouped.get(restaurant.id);
         if (!entry) {
-          const eta = computeEtaMinutes(15, baseLat, baseLng, restaurant.lat, restaurant.lng);
           const distKm = Math.round(haversineKm(baseLat, baseLng, restaurant.lat, restaurant.lng) * 10) / 10;
           entry = {
             restaurant: toSafeRestaurantSummary(restaurant, eta, now, distKm),
             dishes: [],
             rating: restaurant.rating,
+            minEta: eta,
           };
           grouped.set(restaurant.id, entry);
+        } else if (eta < entry.minEta) {
+          entry.minEta = eta;
+          entry.restaurant.etaMinutes = eta;
         }
         if (entry.dishes.length < 10) {
-          entry.dishes.push(safeDish);
+          entry.dishes.push(dishWithEta);
         }
       }
 
@@ -911,7 +1011,13 @@ export class TwiggyDomainService {
 
   async addGroupOrderItem(
     shareCode: string,
-    input: { guestName: string; dishId: string; quantity: number },
+    input: {
+      guestName: string;
+      dishId: string;
+      quantity: number;
+      guestKey?: string;
+      actorUserId?: string | null;
+    },
   ): Promise<GroupOrderView> {
     if (!Number.isInteger(input.quantity) || input.quantity < 0 || input.quantity > 50) {
       throw new DomainError('VALIDATION_ERROR', 'Quantity must be between 0 and 50', 'Choose a valid quantity.');
@@ -922,12 +1028,13 @@ export class TwiggyDomainService {
     }
 
     const now = this.clock();
+    const guestKeyHash = input.guestKey ? hashToken(input.guestKey) : undefined;
     return this.store.withTransaction(async (tx) => {
       const record = await tx.getGroupOrder(shareCode, true);
       if (!record) {
         throw new DomainError('NOT_FOUND', 'Group order link not found', 'Ask the host for a fresh share link.');
       }
-      const { group } = record;
+      const { group, items } = record;
       if (group.status !== 'OPEN' || now.getTime() > group.expiresAt.getTime()) {
         throw new DomainError(
           'VALIDATION_ERROR',
@@ -936,10 +1043,30 @@ export class TwiggyDomainService {
         );
       }
 
+      const isHost = Boolean(input.actorUserId && input.actorUserId === group.hostUserId);
+      const existing = items.find(
+        (i) => i.guestName.toLowerCase() === cleanGuest.toLowerCase() && i.dishId === input.dishId,
+      );
+
+      if (existing?.guestKey && !isHost && guestKeyHash !== existing.guestKey) {
+        throw new DomainError(
+          'FORBIDDEN',
+          'Only the guest session that added this dish or the host can modify it',
+          'Use the same tab/browser or ask the host to adjust it.',
+        );
+      }
+
       if (input.quantity === 0) {
-        await tx.removeGroupOrderItem(group.id, cleanGuest, input.dishId);
+        if (!isHost && (!existing?.guestKey || guestKeyHash !== existing.guestKey)) {
+          throw new DomainError(
+            'FORBIDDEN',
+            'Only the guest session that added this dish or the host can remove it',
+            'Ask the host to remove this line.',
+          );
+        }
+        await tx.removeGroupOrderItem(group.id, existing?.guestName ?? cleanGuest, input.dishId);
         const updated = await tx.getGroupOrder(shareCode);
-        return this.buildGroupOrderView(tx, updated!.group, updated!.items);
+        return this.buildGroupOrderView(tx, updated!.group, updated!.items, now);
       }
 
       const dish = await tx.getDish(input.dishId);
@@ -984,7 +1111,8 @@ export class TwiggyDomainService {
         group.id,
         {
           groupOrderId: group.id,
-          guestName: cleanGuest,
+          guestName: existing?.guestName ?? cleanGuest,
+          guestKey: guestKeyHash,
           dishId: dish.id,
           quantity: input.quantity,
           unitPricePaise: dish.pricePaise,
@@ -993,7 +1121,7 @@ export class TwiggyDomainService {
       );
 
       const updated = await tx.getGroupOrder(shareCode);
-      return this.buildGroupOrderView(tx, updated!.group, updated!.items);
+      return this.buildGroupOrderView(tx, updated!.group, updated!.items, now);
     });
   }
 
@@ -1007,6 +1135,20 @@ export class TwiggyDomainService {
       const { group, items } = record;
       if (group.hostUserId !== userId) {
         throw new DomainError('FORBIDDEN', 'Only the host can import a group order', 'Ask the host to import.');
+      }
+      if (group.status !== 'OPEN') {
+        throw new DomainError(
+          'CART_CONFLICT',
+          'This group order has already been imported or closed',
+          'Create a new group link for additional orders.',
+        );
+      }
+      if (now.getTime() > group.expiresAt.getTime()) {
+        throw new DomainError(
+          'VALIDATION_ERROR',
+          'This group order link has expired',
+          'Create a new group link to collect orders.',
+        );
       }
       if (items.length === 0 || !group.restaurantId) {
         throw new DomainError('CART_EMPTY', 'Group order has no items yet', 'Wait for friends to add dishes.');
@@ -1063,6 +1205,7 @@ export class TwiggyDomainService {
     tx: DomainTx,
     group: StoredGroupOrder,
     items: StoredGroupOrderItem[],
+    now: Date = this.clock(),
   ): Promise<GroupOrderView> {
     const restaurant = group.restaurantId ? await tx.getRestaurant(group.restaurantId) : null;
     const dishMap = new Map(
@@ -1086,6 +1229,8 @@ export class TwiggyDomainService {
         jainFriendly: dish.jainFriendly,
       });
     }
+    const effectiveStatus =
+      group.status === 'OPEN' && now.getTime() > group.expiresAt.getTime() ? 'CLOSED' : group.status;
     return {
       shareCode: group.shareCode,
       title: group.title,
@@ -1094,7 +1239,7 @@ export class TwiggyDomainService {
       restaurantName: restaurant ? sanitizeTextForModel(restaurant.name, 80) : null,
       diet: group.diet,
       allergens: [...group.allergens],
-      status: group.status,
+      status: effectiveStatus,
       expiresAt: group.expiresAt.toISOString(),
       lines,
       totalPaise,
