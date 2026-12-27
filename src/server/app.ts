@@ -74,6 +74,124 @@ export function createApp(deps: AppDeps = {}) {
     ),
   );
 
+  const WALKTHROUGH_ASSETS: Record<string, string> = {
+    'twiggy-genie-walkthrough.mp4': 'video/mp4',
+    'walkthrough-preview.webp': 'image/webp',
+    'walkthrough-poster.png': 'image/png',
+  };
+
+  app.get('/docs/assets/:filename', (c) => {
+    const filename = c.req.param('filename');
+    const mime = WALKTHROUGH_ASSETS[filename];
+    if (!mime) return c.notFound();
+    const filePath = path.resolve('docs/assets', filename);
+    if (!fs.existsSync(filePath)) return c.notFound();
+
+    const stat = fs.statSync(filePath);
+    const total = stat.size;
+    const rangeHeader = c.req.header('range');
+    const baseHeaders: Record<string, string> = {
+      'Content-Type': mime,
+      'Accept-Ranges': 'bytes',
+      'Cache-Control': 'public, max-age=3600',
+    };
+
+    if (rangeHeader) {
+      const m = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
+      if (!m) {
+        return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${total}` } });
+      }
+      const start = m[1] ? Number(m[1]) : 0;
+      const end = m[2] ? Math.min(Number(m[2]), total - 1) : total - 1;
+      if (Number.isNaN(start) || Number.isNaN(end) || start > end || start >= total) {
+        return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${total}` } });
+      }
+      const chunkSize = end - start + 1;
+      const nodeStream = fs.createReadStream(filePath, { start, end });
+      const webStream = new ReadableStream({
+        start(controller) {
+          nodeStream.on('data', (chunk) => controller.enqueue(chunk));
+          nodeStream.on('end', () => controller.close());
+          nodeStream.on('error', (err) => controller.error(err));
+        },
+        cancel() {
+          nodeStream.destroy();
+        },
+      });
+      return new Response(webStream, {
+        status: 206,
+        headers: {
+          ...baseHeaders,
+          'Content-Range': `bytes ${start}-${end}/${total}`,
+          'Content-Length': String(chunkSize),
+        },
+      });
+    }
+
+    const nodeStream = fs.createReadStream(filePath);
+    const webStream = new ReadableStream({
+      start(controller) {
+        nodeStream.on('data', (chunk) => controller.enqueue(chunk));
+        nodeStream.on('end', () => controller.close());
+        nodeStream.on('error', (err) => controller.error(err));
+      },
+      cancel() {
+        nodeStream.destroy();
+      },
+    });
+    return new Response(webStream, {
+      status: 200,
+      headers: {
+        ...baseHeaders,
+        'Content-Length': String(total),
+      },
+    });
+  });
+
+  app.get('/demo', (c) =>
+    c.html(`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Twiggy Genie · Product &amp; Architecture Walkthrough</title>
+  <style>
+    body{margin:0;background:#ecece6;color:#161614;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;}
+    main{max-width:1080px;margin:0 auto;padding:28px 20px;}
+    header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;border-bottom:2px solid #161614;padding-bottom:14px;margin-bottom:20px;}
+    h1{font-family:Georgia,serif;font-size:26px;margin:0;}
+    nav{display:flex;gap:12px;font-family:ui-monospace,Menlo,monospace;font-size:13px;}
+    a{color:#161614;text-decoration:none;border:1.5px solid #161614;background:#fbf7f0;padding:6px 12px;font-weight:600;}
+    a:hover{background:#161614;color:#fbf7f0;}
+    .player{border:2px solid #161614;background:#161614;box-shadow:8px 8px 0 rgba(22,22,20,.14);}
+    video{display:block;width:100%;aspect-ratio:16/9;}
+    .meta{margin-top:14px;font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#57534e;display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;}
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Twiggy Genie · Live Product Walkthrough</h1>
+      <nav>
+        <a href="/">Open App</a>
+        <a href="/chat">Try Genie</a>
+        <a href="/connect">Connect MCP</a>
+      </nav>
+    </header>
+    <div class="player">
+      <video controls playsinline preload="metadata" poster="/docs/assets/walkthrough-poster.png">
+        <source src="/docs/assets/twiggy-genie-walkthrough.mp4" type="video/mp4" />
+      </video>
+    </div>
+    <p class="meta">
+      <span>1080p H.264 + AAC · Real Browser UI Capture + Animated Diagrams</span>
+      <span>6 Scenes: Pass Rail · Geo-ETA · SSE Guardrails · SHA-256 Checkout · Group Pass · MCP</span>
+    </p>
+  </main>
+</body>
+</html>`),
+  );
+
   const getSeedCounts =
     deps.getSeedCounts ??
     (async () => {

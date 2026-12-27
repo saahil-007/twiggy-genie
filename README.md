@@ -11,11 +11,12 @@
 
 ## AI Project Walkthrough Video
 
-Click the showcase poster below (or open [`docs/assets/twiggy-genie-walkthrough.mp4`](docs/assets/twiggy-genie-walkthrough.mp4)) for the full **1m 37s 1080p AI-narrated live product & architectural walkthrough**—combining animated system diagrams and moving blueprint backgrounds with real captured app demos of Paper-Rail ordering, SSE tool chits, OpenStreetMap Kitchen Pass signup, SHA-256 Confirmation Stub + Tiffin tracking, shared-link Group Orders, and Streamable HTTP `/mcp` setup:
+The live **Product & Architecture Demo** plays **directly inline below** (real captured UI flows across all 6 scenes + animated architectural diagrams):
 
-[![Twiggy Genie AI Walkthrough Video Poster](docs/assets/walkthrough-poster.png)](docs/assets/twiggy-genie-walkthrough.mp4)
+[![Twiggy Genie Live Product & Architecture Walkthrough](docs/assets/walkthrough-preview.webp)](https://twiggy-genie-hazy.onrender.com/demo)
 
-- **Direct Video File:** [`docs/assets/twiggy-genie-walkthrough.mp4`](docs/assets/twiggy-genie-walkthrough.mp4) (`1920x1080` @ 30fps, H.264 + AAC `48kHz` stereo, `8.2 MB`, narrated with Gemini TTS over real live UI recordings)
+- **Watch Full 1m 30s 1080p Narrated Video in Browser (No Download):** **[`https://twiggy-genie-hazy.onrender.com/demo`](https://twiggy-genie-hazy.onrender.com/demo)** (streams H.264 + Gemini Kore TTS audio via HTTP byte-range streaming)
+- **Repository MP4 File:** [`docs/assets/twiggy-genie-walkthrough.mp4`](docs/assets/twiggy-genie-walkthrough.mp4) (`1920x1080` @ 24fps, `+faststart` H.264 + AAC `48kHz`, `5.4 MB`, `90.4s`) — *Note: if you want native GitHub `<video controls>` with sound inside `README.md`, drag & drop `twiggy-genie-walkthrough.mp4` into any GitHub issue comment to get a `https://github.com/user-attachments/assets/...` URL and paste it here.*
 
 ---
 
