@@ -302,6 +302,12 @@ export class MemoryAuthStore implements AuthStore {
       if (createdAt.getTime() < cutoff.getTime()) {
         const user = this.domainStore.users.get(uid);
         if (user) this.emails.delete(user.email);
+        for (const [hash, sess] of this.sessions.entries()) {
+          if (sess.userId === uid) this.sessions.delete(hash);
+        }
+        for (const [id, tok] of this.tokens.entries()) {
+          if (tok.userId === uid) this.tokens.delete(id);
+        }
         this.domainStore.users.delete(uid);
         this.passwords.delete(uid);
         this.evalUsers.delete(uid);

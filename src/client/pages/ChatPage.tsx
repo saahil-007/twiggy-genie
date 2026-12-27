@@ -57,6 +57,27 @@ const ORDER_STATUS_ANNOUNCEMENTS: Record<string, string> = {
   CANCELLED: 'Your order has been cancelled.',
 };
 
+function parseSseFrame(frame: string): { eventName: string; parsed: unknown } | null {
+  const lines = frame.split('\n');
+  let eventName = 'message';
+  const dataLines: string[] = [];
+  for (const rawLine of lines) {
+    const line = rawLine.replace(/\r$/, '');
+    if (line.startsWith('event:')) {
+      eventName = line.slice(6).trim();
+    } else if (line.startsWith('data:')) {
+      dataLines.push(line.slice(5).trimStart());
+    }
+  }
+  const dataRaw = dataLines.join('\n').trim();
+  if (!dataRaw) return null;
+  try {
+    return { eventName, parsed: JSON.parse(dataRaw) as unknown };
+  } catch {
+    return null;
+  }
+}
+
 async function sendChatTurn(
   payload: {
     message: string;
@@ -113,27 +134,11 @@ async function sendChatTurn(
     let buffer = '';
     let finalResponse: GenieChatResponse | null = null;
 
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-
-      const frames = buffer.split('\n\n');
-      buffer = frames.pop() ?? '';
-
+    const processFrames = (frames: string[]) => {
       for (const frame of frames) {
-        const lines = frame.split('\n');
-        let eventName = 'message';
-        let dataRaw = '';
-        for (const line of lines) {
-          if (line.startsWith('event:')) {
-            eventName = line.slice(6).trim();
-          } else if (line.startsWith('data:')) {
-            dataRaw += line.slice(5).trim();
-          }
-        }
-        if (!dataRaw) continue;
-        const parsed = JSON.parse(dataRaw) as unknown;
+        const decodedFrame = parseSseFrame(frame);
+        if (!decodedFrame) continue;
+        const { eventName, parsed } = decodedFrame;
         if (eventName === 'chit') {
           callbacks.onChit(parsed as ToolChit);
         } else if (eventName === 'text') {
@@ -155,6 +160,23 @@ async function sendChatTurn(
           finalResponse = parsed as GenieChatResponse;
         }
       }
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) {
+        const tail = decoder.decode();
+        if (tail) buffer += tail;
+        if (buffer.trim()) {
+          processFrames(buffer.split(/\r?\n\r?\n/));
+        }
+        break;
+      }
+      buffer += decoder.decode(value, { stream: true });
+
+      const frames = buffer.split(/\r?\n\r?\n/);
+      buffer = frames.pop() ?? '';
+      processFrames(frames);
     }
 
     if (finalResponse) return finalResponse;
@@ -323,19 +345,13 @@ export function ChatPage({ user, onNavigate }: ChatPageProps) {
           const { value, done } = await reader.read();
           if (done) break;
           buffer += decoder.decode(value, { stream: true });
-          const frames = buffer.split('\n\n');
+          const frames = buffer.split(/\r?\n\r?\n/);
           buffer = frames.pop() ?? '';
 
           for (const frame of frames) {
-            const lines = frame.split('\n');
-            let eventName = 'message';
-            let dataRaw = '';
-            for (const line of lines) {
-              if (line.startsWith('event:')) eventName = line.slice(6).trim();
-              else if (line.startsWith('data:')) dataRaw += line.slice(5).trim();
-            }
-            if (eventName !== 'status' || !dataRaw) continue;
-            const parsed = JSON.parse(dataRaw) as { order?: TrackedOrder };
+            const decodedFrame = parseSseFrame(frame);
+            if (!decodedFrame || decodedFrame.eventName !== 'status') continue;
+            const parsed = decodedFrame.parsed as { order?: TrackedOrder };
             const nextOrder = parsed.order;
             if (!nextOrder) continue;
 

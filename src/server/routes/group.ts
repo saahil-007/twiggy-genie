@@ -113,7 +113,7 @@ export function createGroupRoutes(deps: {
     }
   });
 
-  app.post('/api/group-orders/:code/import', authMiddleware, async (c) => {
+  app.post('/api/group-orders/:code/import', authMiddleware, sessionOnly, async (c) => {
     const { userId } = c.get('auth');
     try {
       const cart = await deps.domain.importGroupOrderToCart(userId, c.req.param('code'));

@@ -61,6 +61,19 @@ export function createApp(deps: AppDeps = {}) {
     );
   });
 
+  app.all('/.well-known/*', (c) =>
+    c.json(
+      {
+        error: {
+          code: 'NOT_FOUND',
+          message:
+            'OAuth discovery is not used; authenticate directly with Authorization: Bearer <token> on /mcp.',
+        },
+      },
+      404,
+    ),
+  );
+
   const getSeedCounts =
     deps.getSeedCounts ??
     (async () => {

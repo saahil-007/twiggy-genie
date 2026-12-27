@@ -1088,7 +1088,7 @@ export class TwiggyDomainService {
         (i) => i.guestName.toLowerCase() === cleanGuest.toLowerCase() && i.dishId === input.dishId,
       );
 
-      if (existing?.guestKey && !isHost && guestKeyHash !== existing.guestKey) {
+      if (existing && !isHost && (!existing.guestKey || guestKeyHash !== existing.guestKey)) {
         throw new DomainError(
           'FORBIDDEN',
           'Only the guest session that added this dish or the host can modify it',

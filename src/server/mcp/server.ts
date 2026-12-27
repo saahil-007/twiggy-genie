@@ -587,6 +587,7 @@ export function createMcpRoutes(deps: {
   app.all('/mcp', async (c) => {
     const raw = extractBearerToken(c.req.header('authorization'));
     if (!raw) {
+      c.header('WWW-Authenticate', 'Bearer realm="twiggy-mcp"');
       return c.json(
         { error: { code: 'UNAUTHORIZED', message: 'Missing Bearer token for /mcp' } },
         401,
@@ -595,6 +596,7 @@ export function createMcpRoutes(deps: {
 
     const resolved = await deps.authStore.resolveToken(hashToken(raw), clock());
     if (!resolved) {
+      c.header('WWW-Authenticate', 'Bearer realm="twiggy-mcp"');
       return c.json(
         { error: { code: 'UNAUTHORIZED', message: 'Invalid, expired, or revoked MCP token' } },
         401,

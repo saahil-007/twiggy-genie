@@ -1,0 +1,96 @@
+[
+  {
+    "id": "1798286965816-h1el6uc0m",
+    "timestamp": "2026-12-26T12:09:25.816Z",
+    "method": "POST",
+    "url": "https://twiggy-genie-hazy.onrender.com/mcp",
+    "requestHeaders": {
+      "accept": "application/json, text/event-stream",
+      "content-type": "application/json"
+    },
+    "requestBody": "{\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{\"sampling\":{},\"elicitation\":{\"form\":{},\"url\":{}},\"roots\":{\"listChanged\":true},\"tasks\":{\"list\":{},\"cancel\":{},\"requests\":{\"sampling\":{\"createMessage\":{}},\"elicitation\":{\"create\":{}}}},\"extensions\":{\"io.modelcontextprotocol/tasks\":{},\"io.modelcontextprotocol/ui\":{\"mimeTypes\":[\"text/html;profile=mcp-app\"],\"elicitation\":{}},\"io.modelcontextprotocol/skills\":{}}},\"clientInfo\":{\"name\":\"mcp-inspector\",\"version\":\"2.13.0\"}},\"jsonrpc\":\"2.0\",\"id\":0}",
+    "responseStatus": 401,
+    "responseStatusText": "Unauthorized",
+    "responseHeaders": {
+      "alt-svc": "h3=\":443\"; ma=86400",
+      "cf-cache-status": "DYNAMIC",
+      "cf-ray": "a6fffa003c41b8bf-BOM",
+      "connection": "keep-alive",
+      "content-encoding": "br",
+      "content-length": "71",
+      "content-type": "application/json",
+      "date": "Sat, 26 Dec 2026 12:09:25 GMT",
+      "permissions-policy": "camera=(), microphone=(self), geolocation=(self)",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "rndr-id": "8906b5f8-99d5-4aba",
+      "server": "cloudflare",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff",
+      "x-render-origin-server": "Render"
+    },
+    "responseBody": "{\"error\":{\"code\":\"[REDACTED]\",\"message\":\"Missing Bearer token for /mcp\"}}",
+    "duration": 519,
+    "category": "transport"
+  },
+  {
+    "id": "1798286966368-db0up3oa8",
+    "timestamp": "2026-12-26T12:09:26.368Z",
+    "method": "GET",
+    "url": "https://twiggy-genie-hazy.onrender.com/.well-known/oauth-protected-resource/mcp",
+    "requestHeaders": {
+      "mcp-protocol-version": "2025-11-25"
+    },
+    "responseStatus": 200,
+    "responseStatusText": "",
+    "responseHeaders": {
+      "alt-svc": "h3=\":443\"; ma=86400",
+      "cf-cache-status": "DYNAMIC",
+      "cf-ray": "a6fffa04cc44ffa6-BOM",
+      "content-encoding": "br",
+      "content-length": "488",
+      "content-type": "text/html; charset=UTF-8",
+      "date": "Sat, 26 Dec 2026 12:09:26 GMT",
+      "permissions-policy": "camera=(), microphone=(self), geolocation=(self)",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "rndr-id": "7d0dd0a3-daba-477f",
+      "server": "cloudflare",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff",
+      "x-render-origin-server": "Render"
+    },
+    "responseBody": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>Twiggy Genie</title>\n    <meta name=\"description\" content=\"The Kitchen Pass — food-ordering backend, MCP server, and safe web ordering agent.\" />\n    <meta property=\"og:title\" content=\"Twiggy Genie\" />\n    <meta property=\"og:description\" content=\"The Kitchen Pass — food-ordering backend, MCP server, and safe web ordering agent.\" />\n    <meta property=\"og:type\" content=\"website\" />\n    <meta name=\"twitter:card\" content=\"summary_large_image\" />\n    <link rel=\"preconnect\" href=\"https://fonts.googleapis.com\" />\n    <link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin />\n    <link\n      href=\"https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@700;800&family=Instrument+Sans:wght@400;600&family=Noto+Sans+Devanagari:wght@400;600&family=Spline+Sans+Mono:wght@400;600&display=swap\"\n      rel=\"stylesheet\"\n    />\n    <script type=\"module\" crossorigin src=\"/assets/index-XT_IEOKf.js\"></script>\n    <link rel=\"stylesheet\" crossorigin href=\"/assets/index-DWBmbhhI.css\">\n  </head>\n  <body>\n    <div id=\"root\"></div>\n  </body>\n</html>\n",
+    "duration": 626,
+    "category": "auth"
+  },
+  {
+    "id": "1798286967042-m1oywl8el",
+    "timestamp": "2026-12-26T12:09:27.042Z",
+    "method": "GET",
+    "url": "https://twiggy-genie-hazy.onrender.com/.well-known/oauth-authorization-server",
+    "requestHeaders": {
+      "accept": "application/json",
+      "mcp-protocol-version": "2025-11-25"
+    },
+    "responseStatus": 200,
+    "responseStatusText": "",
+    "responseHeaders": {
+      "alt-svc": "h3=\":443\"; ma=86400",
+      "cf-cache-status": "DYNAMIC",
+      "cf-ray": "a6fffa060e1dffa6-BOM",
+      "content-encoding": "br",
+      "content-length": "488",
+      "content-type": "text/html; charset=UTF-8",
+      "date": "Sat, 26 Dec 2026 12:09:27 GMT",
+      "permissions-policy": "camera=(), microphone=(self), geolocation=(self)",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "rndr-id": "08d7d27d-0b8a-46f4",
+      "server": "cloudflare",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff",
+      "x-render-origin-server": "Render"
+    },
+    "responseBody": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>Twiggy Genie</title>\n    <meta name=\"description\" content=\"The Kitchen Pass — food-ordering backend, MCP server, and safe web ordering agent.\" />\n    <meta property=\"og:title\" content=\"Twiggy Genie\" />\n    <meta property=\"og:description\" content=\"The Kitchen Pass — food-ordering backend, MCP server, and safe web ordering agent.\" />\n    <meta property=\"og:type\" content=\"website\" />\n    <meta name=\"twitter:card\" content=\"summary_large_image\" />\n    <link rel=\"preconnect\" href=\"https://fonts.googleapis.com\" />\n    <link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin />\n    <link\n      href=\"https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@700;800&family=Instrument+Sans:wght@400;600&family=Noto+Sans+Devanagari:wght@400;600&family=Spline+Sans+Mono:wght@400;600&display=swap\"\n      rel=\"stylesheet\"\n    />\n    <script type=\"module\" crossorigin src=\"/assets/index-XT_IEOKf.js\"></script>\n    <link rel=\"stylesheet\" crossorigin href=\"/assets/index-DWBmbhhI.css\">\n  </head>\n  <body>\n    <div id=\"root\"></div>\n  </body>\n</html>\n",
+    "duration": 402,
+    "category": "auth"
+  }
+]

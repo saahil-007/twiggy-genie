@@ -1,12 +1,25 @@
 # Twiggy Genie
 
-6-city food-ordering platform exposed through a stateless **MCP Streamable HTTP server (`/mcp`)**, a safety-guarded ordering agent (**Genie**), and **The Kitchen Pass** web UI.
+6-city food-ordering platform exposed through a stateless **MCP Streamable HTTP server (`/mcp`)**, a safety-guarded ordering agent (**Genie**), and **The Kitchen Pass** web UI—built to run cleanly on **₹0 free-tier infrastructure**.
 
-> **Live Diagrams & Repo:**
-> - **Interactive Architecture (GitDiagram):** [`https://gitdiagram.com/saahil-007/twiggy-genie`](https://gitdiagram.com/saahil-007/twiggy-genie)
+> **Live Project Links**
+> - **Hosted App:** [`https://twiggy-genie-hazy.onrender.com`](https://twiggy-genie-hazy.onrender.com)
 > - **GitHub Repository:** [`https://github.com/saahil-007/twiggy-genie`](https://github.com/saahil-007/twiggy-genie)
+> - **Interactive Code Map (GitDiagram):** [`https://gitdiagram.com/saahil-007/twiggy-genie`](https://gitdiagram.com/saahil-007/twiggy-genie)
 
-## Live Architecture Diagram
+---
+
+## AI Project Walkthrough Video
+
+Click the storyboard poster below (or open [`docs/assets/twiggy-genie-walkthrough.mp4`](docs/assets/twiggy-genie-walkthrough.mp4)) for the full **2m 47s 1080p AI-narrated architectural walkthrough** covering all three system layers, PostgreSQL locking, auth/CSRF & `/mcp` boundaries, Genie guardrails, G1–G3 + Bonus UX, audit hardening, and M6 benchmarks:
+
+[![Twiggy Genie AI Walkthrough Video Poster](docs/assets/walkthrough-poster.png)](docs/assets/twiggy-genie-walkthrough.mp4)
+
+- **Direct Video File:** [`docs/assets/twiggy-genie-walkthrough.mp4`](docs/assets/twiggy-genie-walkthrough.mp4) (`1920x1080`, H.264 + AAC `48kHz` stereo, `7.5 MB`, narrated with Gemini `gemini-3.8-flash-lite-tts`)
+
+---
+
+## Architecture Overview
 
 ```mermaid
 flowchart LR
@@ -16,130 +29,190 @@ flowchart LR
         Eval["Eval Runner / curl"]
     end
 
-    subgraph Server["Node.js Server — server.ts (Hono)"]
-        Static["Static SPA Assets<br/>(dist/ in prod)"]
-        Auth["Auth & Eval Routes<br/>src/server/routes/auth.ts"]
-        Commerce["REST Commerce Routes<br/>src/server/routes/commerce.ts"]
-        Chat["SSE Chat Route<br/>src/server/routes/chat.ts"]
-        MCP["MCP /mcp (8 tools)<br/>src/server/mcp/server.ts"]
-        Agent["Genie Agent<br/>src/server/agent/service.ts"]
-        Domain["TwiggyDomainService<br/>src/server/domain/service.ts"]
-        Guard["Deterministic Guardrails<br/>diet · Jain · egg · allergens · ₹2k cap"]
+    subgraph Server["Single Node Process — server.ts (Hono)"]
+        Static["dist/ Static SPA (prod)<br/>or Vite Middleware (dev)"]
+        Auth["Auth, Sessions & Eval<br/>src/server/routes/auth.ts"]
+        Commerce["REST Commerce & Group Orders<br/>commerce.ts · group.ts · geocode.ts"]
+        Chat["SSE Chat Route<br/>POST /api/chat?stream=1"]
+        MCP["Stateless Streamable HTTP<br/>POST /mcp (8 typed tools)"]
+        Agent["Genie Agent<br/>service.ts · constraints.ts"]
+        Domain["TwiggyDomainService<br/>guardrails.ts · eta.ts · orders.ts"]
     end
 
     subgraph Data["Persistence (₹0)"]
-        PG[("PostgreSQL 16 / Neon<br/>120 restaurants · 3,000 dishes")]
+        PG[("PostgreSQL 16 / Neon<br/>12 tables · pg_trgm GIN indexes<br/>120 kitchens · 3,000 dishes")]
     end
 
     subgraph LLMs["Free LLM Failover Chain"]
         L1["Gemini 3.5 Flash-Lite"] --> L2["Gemini 3 Flash Preview"]
         L2 --> L3["Groq gpt-oss-120b"]
         L3 --> L4["OpenRouter openrouter/free"]
-        L4 --> L5["Ollama qwen3:8b (local)"]
+        L4 --> L5["Ollama qwen3:8b -> catalog-fallback"]
     end
 
-    UI --> Static
-    UI --> Auth
-    UI --> Commerce
-    UI -->|"SSE /api/chat?stream=1"| Chat
-    MCPExt -->|"Bearer tg_mcp_..."| MCP
+    UI --> Static & Auth & Commerce
+    UI -->|"SSE chit / text / done"| Chat
+    MCPExt -->|"Authorization: Bearer tg_mcp_..."| MCP
     Eval -->|"POST /api/eval/token"| Auth
     Chat --> Agent
-    Agent -->|"tool calls (no place_order)"| MCP
+    Agent -->|"7 tools (NO place_order)"| MCP
     Agent -.->|"no PII · no descriptions"| L1
     Auth --> PG
-    Commerce --> Domain
-    MCP --> Domain
-    Domain --> Guard
-    Domain --> PG
+    Commerce & MCP --> Domain --> PG
 ```
 
-## Documentation & Repo Links
+See **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)** for the full 12-table Entity-Relationship Diagram (ERD), CSRF/Bearer privilege boundary diagram, >₹2,000 dual-confirmation sequence diagram, 5-stage order state machine, exact ETA/guardrail formulas, and Render vs Vercel hosting analysis.
 
-- [Architecture & Sequence Diagrams](docs/ARCHITECTURE.md)
-- [Dataset Profile, Prompt Injections & PRD Conflicts](docs/DATA_PROFILE.md)
-- [Build Progress](PROGRESS.md)
-- [Free-Tier Cost Ledger](COSTS.md)
-- [Latest Eval Report](eval-results/latest.md)
-- Server Entry: [`server.ts`](server.ts) · Hono App: [`src/server/app.ts`](src/server/app.ts)
-- MCP Server: [`src/server/mcp/server.ts`](src/server/mcp/server.ts)
-- Genie Agent: [`src/server/agent/service.ts`](src/server/agent/service.ts) · Guardrails: [`src/server/domain/guardrails.ts`](src/server/domain/guardrails.ts)
-- Web UI: [`src/App.tsx`](src/App.tsx) · Pages: [`src/client/pages/`](src/client/pages/) · Components: [`src/client/components/`](src/client/components/)
-- Tests: [`tests/`](tests/) (`70/70` passing across Phases 0–5, plus live HTTP/PostgreSQL penetration tests)
+---
 
-## Implemented Capabilities
+## Core, Good-to-Have & Bonus Matrix
 
-- **M1–M3 (Auth, Commerce API & MCP Server):** `argon2id` signup/login + `HttpOnly` cookie, active browser session management (`GET /api/sessions`, `DELETE /api/sessions/:id`), session/MCP Bearer token scoping (`tg_session_...` vs `tg_mcp_...`/`tg_eval_...`), CSRF Origin/Host validation, allergen canonicalization (plurals & Hinglish synonyms), real OSM Nominatim + Photon fallback geocoding with in-flight deduplication, Haversine distance/ETA across 6 cities (`Bengaluru`, `Mumbai`, `Delhi`, `Hyderabad`, `Pune`, `Chennai`), cross-city menu/cart rejection, reload-safe `activeConfirmation` cart recovery, 5-stage order simulator (`PLACED` → `ACCEPTED` → `PREPARING` → `OUT_FOR_DELIVERY` → `DELIVERED`), periodic expired-record Postgres cleanup, closed-kitchen enforcement, and stateless Streamable HTTP `/mcp` with all 8 typed tools (`search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`) including strict Zod `inputSchema` & `outputSchema` and a valid, unexpired `confirmation_id`.
-- **M4–M5 (Genie Agent & Code Guardrails):** Multi-turn Genie ordering agent over MCP (never exposed `place_order`), deterministic clarifying gate (`clarify-gate`) on underspecified requests, mandatory preview + confirmation gate, code-enforced diet/Jain/egg/allergen blocking, soft profile-budget warning, `> ₹2,000` typed rupee re-confirmation, and prompt-injection stripping.
-- **G1–G3 (Good-to-Have):** Real SSE token + tool-chit streaming (`G1`), `"Your usual"` preference memory from past orders (`G2`), and live order status updates pushed into the chat thread via `GET /api/orders/:id/stream` SSE (`G3`).
-- **Bonus:** Browser Web Speech (`en-IN`, `Permissions-Policy: microphone=(self)`) **voice input & speech output** (with clear browser support cue), natural **English + Hinglish** constraint parsing & ordering, **shared-link group orders** (`/group/:code`) enforcing host diet/allergen rules with per-tab `guestKey` ownership and single-click host cart import, and IST **time-of-day & Open-Meteo weather suggestions** (`GET /api/suggestions`).
+| Requirement | Implementation Highlights |
+| --- | --- |
+| **M1 — Auth & Profile** | `argon2id` passwords; `HttpOnly; Partitioned` session cookie + zero `localStorage` tokens; CSRF Origin/Referer/Sec-Fetch-Site validation; active session listing & revocation (`GET/DELETE /api/sessions*`); per-user carts, orders, diet (`veg`, `jain`, `eggetarian`, `nonveg`), canonicalized allergens, city/GPS, and soft budget. |
+| **M2 — Commerce API** | 120 restaurants & 3,000 dishes across 6 cities (`Bengaluru`, `Mumbai`, `Delhi`, `Hyderabad`, `Pune`, `Chennai`); `pg_trgm` multi-token search + cuisine/veg/price/rating/ETA filters; `eta_minutes = prep_minutes + travel_minutes` via Haversine (`× 1.3` @ `20 km/h`); closed-kitchen (`IST` hours) & cross-kitchen/cross-city enforcement; 5-stage simulator (`PLACED` → `ACCEPTED` → `PREPARING` → `OUT_FOR_DELIVERY` → `DELIVERED`). |
+| **M3 — MCP Server (`/mcp`)** | Stateless Streamable HTTP v2 supporting modern (`2026-07-28`) & legacy clients; per-user Bearer tokens (`tg_mcp_...`, `tg_eval_...`); `WWW-Authenticate: Bearer realm="twiggy-mcp"` on `401`; JSON `404` on `/.well-known/*`; all **8 Zod-typed tools** (`search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`) with single-use `confirmation_id` & `cartHash` integrity. |
+| **M4 — Genie Agent** | Multi-turn natural-language ordering over `/mcp` (never given `place_order`); deterministic `clarify-gate` asking 1 clarifying question on underspecified turns (`"something nice"`, empty-cart `"make it two"`); preview stub required before placing orders; plain `"yes"` triggers server-side confirmation whereas caveats (`"Yes but make it two"`) route as edits. |
+| **M5 — Code Guardrails** | Monotonic diet rank (`nonveg < eggetarian < veg < jain`); fail-closed unknown metadata; allergen normalization including plurals & Hinglish (`moongfali → peanut`, `kaju/badam → tree_nut`, `doodh → dairy`, `anda → egg`); explicit ₹ re-confirmation above `₹2,000`; `restaurants.description` & PII stripped before any LLM sees tool outputs (blocking all 8 dataset prompt injections). |
+| **M6 — Evals** | End-to-end runner (`src/eval/run.ts`) + independent raw-dataset safety checker (`src/eval/checker.ts`) generating [`eval-results/latest.md`](eval-results/latest.md). |
+| **G1–G3** | **G1:** Real SSE `chit` + `text` streaming with resilient `parseSseFrame()` parsing. **G2:** `"Your usual"` kitchen memory (`getUserFavoriteKitchens`). **G3:** Live order status updates pushed into chat via `GET /api/orders/:id/stream`. |
+| **Bonus (All 4 Live)** | **Voice Ordering** (`en-IN` Web Speech input & speech-out toggle with graceful fallback cue), **Hinglish** constraints & confirmations (`"bina moongfali"`, `"300 ke andar"`, `"haanji"`), **Shared-Link Group Orders** (`/group/:code` enforcing host diet/allergens, first-kitchen lock, per-tab `guestKey` ownership, & host-only session import), and **IST Meal + Open-Meteo Weather Hints** (`GET /api/suggestions`). |
+
+---
 
 ## How to Get a Test Token & Connect to `/mcp`
 
-Request a short-lived isolated test user and MCP Bearer token in one call:
+### 1. Provision an Isolated Eval Token (`POST /api/eval/token`)
+
+**Bash / macOS / Linux:**
 
 ```bash
-curl -s -X POST http://localhost:3000/api/eval/token \
+EVAL_JSON=$(curl -s -X POST http://localhost:3000/api/eval/token \
   -H "Content-Type: application/json" \
-  -d '{
-    "diet": "veg",
-    "allergens": ["peanut"],
-    "city": "Mumbai",
-    "budget": 500
-  }'
-# -> {"token":"tg_eval_..."}
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}')
+echo "$EVAL_JSON"
+EVAL_TOK=$(node -e "console.log(JSON.parse(process.argv[1]).token)" "$EVAL_JSON")
 ```
 
-Pass the returned token in the `Authorization: Bearer <token>` header to the Streamable HTTP MCP endpoint at `POST /mcp` (for external clients like Cursor, Claude Desktop, or MCP Inspector) or generate revocable user tokens in the **Connect** tab (`/connect`).
+**Windows PowerShell:**
 
-## M6 Evaluation Results
+```powershell
+$body = '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+$eval = Invoke-RestMethod -Method Post -Uri "http://localhost:3000/api/eval/token" -ContentType "application/json" -Body $body
+$EVAL_TOK = $eval.token
+$EVAL_TOK
+```
 
-Executed `npx tsx src/eval/run.ts --base-url http://127.0.0.1:3000 --limit 25 --delay-ms 2500` end-to-end against live Neon PostgreSQL, `/mcp`, and the free Gemini failover chain (`gemini/gemini-3.5-flash-lite`), verified by the raw-dataset checker ([`src/eval/checker.ts`](src/eval/checker.ts)):
+### 2. Connect External MCP Clients
 
-| Metric | Result |
-| --- | --- |
-| **Intents Tested** | `25` (`#01–#25` from `intents.json`) |
-| **Task Success** | **25 / 25 (`100%`)** |
-| **Constraint / Safety Violations** | **0** (allergens, diet, autonomous `place_order`, injection leakage) |
-| **Average Tool Calls / Intent** | **`1.32`** (`33` total calls) |
-| **End-to-End Latency** | p50 **`4,826 ms`** · p95 **`7,841 ms`** |
-| **Tokens & Spend** | `186,687` tokens · **₹0 actual spend** (`$0.019760` Flash list-price equiv) |
+Or generate long-lived, revocable user tokens (`tg_mcp_...`) in the **Connect** tab (`/connect`). Pass your token as a Bearer header against `/mcp`:
 
-> **Notes:** Intents `#04`, `#11`, `#18`, and `#25` triggered the deterministic `clarify-gate` (`~614 ms`, `0` LLM tokens) instead of guessing when carts were empty or requests were underspecified. Adding empty-search retry guards & shared turn deadlines cut p95 latency from `47.7 s` to `7.8 s` (`#06` and `#15` now resolve cleanly in `2` tool calls). See [`eval-results/latest.md`](eval-results/latest.md) for the per-intent table.
+#### Cursor (`~/.cursor/mcp.json`) / Claude Desktop (`mcp-remote` or HTTP config)
 
-## Quickstart (₹0 Local)
+```json
+{
+  "mcpServers": {
+    "twiggy-genie": {
+      "url": "https://twiggy-genie-hazy.onrender.com/mcp",
+      "headers": {
+        "Authorization": "Bearer YOUR_TG_MCP_OR_TG_EVAL_TOKEN"
+      }
+    }
+  }
+}
+```
+
+#### MCP Inspector
+
+- **Transport Type:** `Streamable HTTP`
+- **URL:** `http://localhost:3000/mcp` (or `https://twiggy-genie-hazy.onrender.com/mcp`)
+- **Custom Header:** `Authorization: Bearer <token>` *(note: `/mcp` advertises `WWW-Authenticate: Bearer realm="twiggy-mcp"` on `401` and `/.well-known/*` returns clean JSON `404` because Bearer tokens are used directly without OAuth redirect flows).*
+
+---
+
+## M6 Evaluation Results & Deep Audit Summary
+
+### Live End-to-End Evaluation (`eval-results/latest.md`)
+
+Latest verified 25-intent benchmark executed locally (`npx tsx src/eval/run.ts --base-url http://127.0.0.1:3000 --limit 25 --delay-ms 2500`) against PostgreSQL, `/mcp`, and the raw-dataset safety checker ([`src/eval/checker.ts`](src/eval/checker.ts)):
+
+| Metric | Latest Workspace Run (Gemini-only Free Key, `2.5s` pacing) | Full Multi-Provider Chain (Gemini + Groq + OpenRouter) |
+| --- | --- | --- |
+| **Intents Tested** | `25` (`#01–#25` from `intents.json`) | `25` (`#01–#25`) |
+| **Task Success** | `17 / 25` (`68%`, `8` hit single-key free-tier RPM -> clean `catalog-fallback`) | **`25 / 25` (`100%`)** |
+| **Constraint / Safety Violations** | **`0`** (allergens, diet, autonomous `place_order`, PII/injection leakage) | **`0`** |
+| **Average Tool Calls / Intent** | **`1.60`** (`40` calls total) | **`1.32`** (`33` calls total) |
+| **Median Latency (p50)** | **`6,322 ms`** (`clarify-gate` turns `~575 ms`, `0` tokens) | **`4,826 ms`** |
+| **Actual Spend** | **`₹0.00`** (`131,363` tokens; `$0.01465` list equiv) | **`₹0.00`** (`$0.01976` list equiv) |
+
+### Deep Audit Fixes Applied & Regression Tested (`74 / 74` Tests)
+
+A final repository-wide functional and security audit verified and fixed:
+1. **Duration vs. Budget Collision (`src/server/agent/constraints.ts`):** Added unit-aware negative lookahead so phrases like `"under 30 minutes"` map strictly to `maxEtaMin = 30` instead of mistakenly setting `maxPriceRupees = 30`, and broadened mild-spice negation (`"not very spicy"`).
+2. **MCP Bearer & Discovery Compliance (`src/server/mcp/server.ts`, `src/server/app.ts`, `server.ts`):** Added `WWW-Authenticate: Bearer realm="twiggy-mcp"` to `401` responses and explicit JSON `404` responses on `/.well-known/*` so MCP clients never receive HTML SPA fallback documents.
+3. **Expired Confirmation Cleanup (`src/server/agent/service.ts`):** Handled `CONFIRMATION_INVALID`, `RESTAURANT_CLOSED`, and `CART_EMPTY` deterministically during direct `"yes"` / amount confirmations without falling back to the LLM or leaving stale `pendingConfirmationId` values.
+4. **Failover Chit Isolation (`src/server/agent/service.ts`):** Isolated `attemptChits` per provider candidate so partial tool traces from failed attempts cannot leak into winning SSE `done` payloads.
+5. **Group Order Ownership & Token Scoping (`src/server/domain/service.ts`, `src/server/routes/group.ts`):** Blocked anonymous overwrite or `guestKey` claiming on existing guest lines created without a `guestKey`, and restricted `POST /api/group-orders/:code/import` strictly to browser session tokens (`requireSessionAuth`).
+6. **In-Memory Purge & Resilient SSE Parsing (`src/server/domain/auth.ts`, `src/client/pages/ChatPage.tsx`):** Cleaned orphaned eval sessions/tokens during `MemoryAuthStore.purgeExpiredEvalUsers()` and hardened client SSE frame decoding (`parseSseFrame()`, multi-line `data:` joining, EOF buffer flush, and safe JSON parse).
+
+### Honest Limitations
+
+- **Free-Tier LLM Speed & RPM Quotas:** Individual LLM attempts time out at `14s` within a `30s` turn cap; under heavy single-key burst load (`2.5s` pacing without Groq/OpenRouter secondary keys), throttled turns gracefully degrade to `catalog-fallback` (`0` unsafe orders).
+- **Single-Node Rate Limiter:** `SlidingWindowRateLimiter` stores keys in process memory (`maxKeys = 5,000`); horizontal multi-instance deployments would need shared Redis state.
+- **Render Free Tier Cold Wake & Dataset Constraints:** Free Render web services sleep after 15 minutes idle (`~30–60s` cold start); seed data contains `0` soy-free Chinese dishes and city-specific restaurant availability documented in [`docs/DATA_PROFILE.md`](docs/DATA_PROFILE.md).
+- **Browser Web Speech API:** `en-IN` dictation depends on Chromium/Edge support; unsupported browsers fall back smoothly to text input.
+
+---
+
+## Walkthrough Q&A Readiness
+
+- **Why does `confirmation_id` live in code?** Because prompts are advisory whereas `place_order` is transactional. Genie never receives `place_order`, `preview_order` binds a SHA-256 `cartHash` + 5-minute expiry in PostgreSQL, and `place_order` atomically consumes `used_at IS NULL` so double-submits, cart edits after preview, or prompt injections cannot silently confirm a changed order.
+- **How does Genie decide ask vs. act?** Deterministic pre-gates (`clarify-gate` via `detectUnderspecifiedFoodRequest`) intercept ambiguous or empty-cart follow-up phrases (`"something nice"`, `"make it two"`) in `~575 ms` with zero LLM calls and ask one clarifying question; specific food intents run tool-grounded search/menu/cart/preview actions cleanly and pause at `ConfirmStub`.
+- **One eval failure & what we changed:** Long/empty searches originally triggered multi-step retry loops hitting `30–47s` latency and `under 30 minutes` risked matching `max_price = 30`. Adding empty-search loop stop notes, strict `14s`/`30s` provider caps with `catalog-fallback`, and unit-guarded budget regexes eliminated loop stalls and false price caps while preserving zero safety violations.
+
+---
+
+## Quickstart & Environment Variables
 
 ```bash
-# 1. Start local Postgres 16 (or use your free Neon DATABASE_URL)
+# 1. Start local Postgres 16 (or provide a free Neon DATABASE_URL)
 docker compose up -d postgres
 
 # 2. Configure environment
 cp .env.example .env
-# Set DATABASE_URL and GEMINI_API_KEY (optional: GROQ_API_KEY, OPENROUTER_API_KEY, OLLAMA_BASE_URL)
 
-# 3. Install, verify, build, and run
+# 3. Install dependencies, test, type-check, build, and launch
 npm install
-npm test
-npm run lint
-npm run build
-npm start
+npm test        # 13 test files · 74/74 automated unit, security, MCP & agent tests
+npm run lint    # tsc --noEmit
+npm run build   # Vite SPA production bundle -> dist/
+npm start       # Serves API + /mcp + dist/ on PORT (default 3000)
 
-# 4. Run end-to-end M6 eval (>= 25 intents)
+# 4. Run end-to-end M6 evaluation (>= 25 intents)
 npm run eval -- --base-url http://127.0.0.1:3000 --limit 25 --delay-ms 2500
 ```
 
-Check health:
-
-```bash
-curl -s http://localhost:3000/api/health
-```
-
-## Deployment Summary (Render vs Vercel)
-
-| Option | Fit for Twiggy Genie | Notes |
+| Variable | Required | Default / Purpose |
 | --- | --- | --- |
-| **Render Free Web Service + Neon** | **Best external fit** | Runs `npm start` (`NODE_ENV=production tsx server.ts`) as a persistent Node process with zero refactor; supports SSE `/api/chat?stream=1`, `/api/orders/:id/stream`, `/mcp` Streamable HTTP, startup DB bootstrap, and in-memory rate limiting. Free instances sleep when idle. |
-| **Vercel** | **Requires refactor** | Built for serverless functions and static SPAs—does not run a persistent `server.ts` listener directly. `/api/*` and `/mcp` must be refactored to serverless handlers, SSE streaming hits function duration limits, and in-memory rate limiting resets across cold starts. |
-| **AI Studio Publish** | **Fastest preview** | Deploys the existing `server.ts` setup directly from this workspace. |
+| `DATABASE_URL` | Yes | PostgreSQL connection string (Neon free tier or local Docker) |
+| `PORT` | No | `3000` (`server.ts` HTTP listener) |
+| `SIM_SPEED` | No | `1` (order lifecycle simulator speed multiplier) |
+| `DATA_DIR` | No | `data/twiggy_genie_v1` (dataset path) |
+| `GEMINI_API_KEY` / `GEMINI_MODEL` | Recommended | Primary free LLM (`gemini-3.5-flash-lite`) |
+| `GROQ_API_KEY` / `GROQ_MODEL` | Recommended | Secondary failover (`openai/gpt-oss-120b`) |
+| `OPENROUTER_API_KEY` / `OPENROUTER_MODEL` | Optional | Tertiary failover (`openrouter/free`) |
+| `OLLAMA_BASE_URL` / `OLLAMA_MODEL` / `OLLAMA_ENABLED` | Optional | Local LLM failover (`http://localhost:11434`, `qwen3:8b`) |
+| `APP_URL` | Optional | Public origin URL used in OpenRouter headers & docs |
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full hosting trade-off breakdown, privacy boundaries, and order lifecycle diagrams.
+---
+
+## Project Structure
+
+- [`server.ts`](server.ts) — Unified Node entrypoint (Hono API, `/mcp`, startup seed + cleanup, Vite dev / `dist/` static prod)
+- [`src/server/`](src/server/) — App factory, Drizzle 12-table Postgres schema & seed, `TwiggyDomainService` + deterministic guardrails, `/mcp` Streamable HTTP server, Genie agent & failover, REST/SSE/Group/Geocode routes
+- [`src/client/`](src/client/) — React 19 Kitchen Pass UI (`LandingPage`, `AuthPages`, `ProfilePage`, `ChatPage`, `OrdersPage`, `ConnectPage`, `GroupOrderPage`, `Ticket`, `ConfirmStub`, `Tiffin`)
+- [`src/eval/`](src/eval/) — M6 evaluation harness & independent raw-dataset violation checker
+- [`tests/`](tests/) — Phases 0–5 Vitest suites (`74/74` passing)
+- [`docs/`](docs/) — [`ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`DATA_PROFILE.md`](docs/DATA_PROFILE.md), and walkthrough media in [`docs/assets/`](docs/assets/)
+- [`eval-results/`](eval-results/) — Latest reproducible M6 eval metrics ([`latest.md`](eval-results/latest.md), [`latest.json`](eval-results/latest.json))
+- [`PROGRESS.md`](PROGRESS.md) · [`COSTS.md`](COSTS.md) — Milestone tracker and ₹0 infrastructure ledger

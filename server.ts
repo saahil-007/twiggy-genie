@@ -70,7 +70,7 @@ if (isProd) {
 
   const server = http.createServer((req, res) => {
     const url = req.url ?? '/';
-    if (url.startsWith('/api') || url.startsWith('/mcp')) {
+    if (url.startsWith('/api') || url.startsWith('/mcp') || url.startsWith('/.well-known')) {
       void honoListener(req, res);
       return;
     }

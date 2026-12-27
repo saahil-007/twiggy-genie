@@ -168,10 +168,10 @@ export function extractTypedConstraints(message: string): SessionConstraintExtra
 
   let maxPriceRupees: number | undefined;
   const priceMatch = lower.match(
-    /(?:under|below|less\s+than|max|within|budget\s*(?:of|is)?|<=)\s*(?:₹|rs\.?|inr)?\s*(\d{2,5})/i,
+    /(?:under|below|less\s+than|max|within|budget\s*(?:of|is)?|<=)\s*(?:₹|rs\.?|inr)?\s*(\d{2,5})(?!\d)(?!\s*(?:min|mins|minute|minutes|sec|secs|second|seconds|hr|hrs|hour|hours|km|g|kg|people|person|pax)\b)/i,
   );
   const hinglishPriceMatch = lower.match(
-    /(?:₹|rs\.?|inr)?\s*(\d{2,5})\s*(?:rupaye?|rs\.?|inr)?\s*(?:ke\s+andar|ke\s+niche|tak|se\s+kam)\b/i,
+    /(?:₹|rs\.?|inr)?\s*(\d{2,5})(?!\d)(?!\s*(?:min|mins|minute|minutes|sec|secs|second|seconds|hr|hrs|hour|hours|km|g|kg|people|person|pax)\b)\s*(?:rupaye?|rs\.?|inr)?\s*(?:ke\s+andar|ke\s+niche|tak|se\s+kam)\b/i,
   );
   if (priceMatch) {
     maxPriceRupees = Number(priceMatch[1]);
@@ -189,9 +189,10 @@ export function extractTypedConstraints(message: string): SessionConstraintExtra
   }
 
   let minSpice: number | undefined;
-  const negatedMild = /\b(?:not\s+spicy|non[- ]?spicy|no\s+spice|mild|kam\s+teekha|teekha\s+nahi|bina\s+mirchi)\b/i.test(
-    lower,
-  );
+  const negatedMild =
+    /\b(?:not\s+(?:too\s+|very\s+|so\s+|that\s+)?spicy|non[- ]?spicy|no\s+spice|mild|kam\s+teekha|teekha\s+nahi|bina\s+mirchi)\b/i.test(
+      lower,
+    );
   if (!negatedMild) {
     if (/\b(?:very\s+spicy|extra\s+spicy|fiery|hot|bahut\s+teekha|zyada\s+teekha|full\s+spicy)\b/i.test(lower)) {
       minSpice = 4;

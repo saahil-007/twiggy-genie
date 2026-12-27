@@ -439,6 +439,33 @@ export class GenieService {
                 degraded: false,
               };
             }
+
+            if (
+              errObj?.code === 'CONFIRMATION_INVALID' ||
+              errObj?.code === 'RESTAURANT_CLOSED' ||
+              errObj?.code === 'CART_EMPTY'
+            ) {
+              const cart = await this.opts.domain.viewCart(user.id);
+              return {
+                reply: `${String(errObj.message ?? 'That confirmation stub expired or could not be placed.')} ${String(errObj.next_step ?? 'Please preview your cart again to confirm.')}`.trim(),
+                chits,
+                options: [],
+                blockedHolds: [],
+                cart,
+                preview: null,
+                placedOrder: null,
+                pendingConfirmationId: null,
+                awaitingAmountConfirmation: false,
+                sessionConstraints,
+                modelUsed: 'server-confirm',
+                providerUsed: 'server',
+                usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+                latencyMs: Date.now() - turnStarted,
+                actualCostInr: 0,
+                estimatedListCostUsd: 0,
+                degraded: false,
+              };
+            }
           }
         } else if (isPlainYesConfirmation(req.message)) {
           const started = Date.now();
@@ -508,6 +535,33 @@ export class GenieService {
               degraded: false,
             };
           }
+
+          if (
+            errObj?.code === 'CONFIRMATION_INVALID' ||
+            errObj?.code === 'RESTAURANT_CLOSED' ||
+            errObj?.code === 'CART_EMPTY'
+          ) {
+            const cart = await this.opts.domain.viewCart(user.id);
+            return {
+              reply: `${String(errObj.message ?? 'That confirmation stub expired or could not be placed.')} ${String(errObj.next_step ?? 'Please preview your cart again to confirm.')}`.trim(),
+              chits,
+              options: [],
+              blockedHolds: [],
+              cart,
+              preview: null,
+              placedOrder: null,
+              pendingConfirmationId: null,
+              awaitingAmountConfirmation: false,
+              sessionConstraints,
+              modelUsed: 'server-confirm',
+              providerUsed: 'server',
+              usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+              latencyMs: Date.now() - turnStarted,
+              actualCostInr: 0,
+              estimatedListCostUsd: 0,
+              degraded: false,
+            };
+          }
         }
       }
 
@@ -566,9 +620,7 @@ export class GenieService {
           constraints: sessionConstraints,
           onChit: (chit) => {
             attemptChits.push(chit);
-            if (opts?.onChit) {
-              emitChit(chit);
-            }
+            opts?.onChit?.(chit);
           },
           getCallCount: () => attemptCallCount,
           incrementCallCount: () => {
@@ -610,6 +662,7 @@ export class GenieService {
             modelUsed = candidate.modelId;
             providerUsed = candidate.provider;
             usage = extractTokenUsage(await stream.totalUsage);
+            chits.push(...attemptChits);
             break;
           } catch {
             if (attemptChits.length > bestPartialChits.length) {
@@ -618,6 +671,7 @@ export class GenieService {
             if (streamedChars > 0) {
               modelUsed = candidate.modelId;
               providerUsed = candidate.provider;
+              chits.push(...attemptChits);
               break;
             }
             continue;
@@ -642,9 +696,7 @@ export class GenieService {
           modelUsed = candidate.modelId;
           providerUsed = candidate.provider;
           usage = extractTokenUsage(result.totalUsage);
-          if (!opts?.onChit) {
-            chits.push(...attemptChits);
-          }
+          chits.push(...attemptChits);
           if (opts?.onTextDelta && replyText) {
             opts.onTextDelta(replyText);
           }
@@ -656,7 +708,7 @@ export class GenieService {
         }
       }
 
-      if (chits.length === 0 && bestPartialChits.length > 0 && !opts?.onChit) {
+      if (modelUsed === 'none' && chits.length === 0 && bestPartialChits.length > 0) {
         chits.push(...bestPartialChits);
       }
 

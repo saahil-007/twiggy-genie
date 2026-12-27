@@ -1,0 +1,1384 @@
+ Invoke-WebRequest -Uri "$env:BASE/api/health"
+
+Security Warning: Script Execution Risk
+Invoke-WebRequest parses the content of the web page. Script code in the web page might be run when the page is
+parsed.
+      RECOMMENDED ACTION:
+      Use the -UseBasicParsing switch to avoid script code execution.
+
+      Do you want to continue?
+
+[Y] Yes  [A] Yes to All  [N] No  [L] No to All  [S] Suspend  [?] Help (default is "N"): a
+
+
+StatusCode        : 200
+StatusDescription : OK
+Content           : {"ok":true,"service":"twiggy-genie","db":"connected","datasetPresent":true,"seeded":{"restaurants":
+                    120,"dishes":3000}}
+RawContent        : HTTP/1.1 200 OK
+                    Transfer-Encoding: chunked
+                    Connection: keep-alive
+                    cf-cache-status: DYNAMIC
+                    permissions-policy: camera=(), microphone=(self), geolocation=(self)
+                    referrer-policy: strict-origin-when...
+Forms             : {}
+Headers           : {[Transfer-Encoding, chunked], [Connection, keep-alive], [cf-cache-status, DYNAMIC],
+                    [permissions-policy, camera=(), microphone=(self), geolocation=(self)]...}
+Images            : {}
+InputFields       : {}
+Links             : {}
+ParsedHtml        : mshtml.HTMLDocumentClass
+RawContentLength  : 118
+
+
+
+PS C:\Users\SAHIL\Desktop\Personal\Re> EVAL_JSON=$(curl -s -X POST "$BASE/api/eval/token" \
+>>   -H "Content-Type: application/json" \
+>>   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}')
+EVAL_JSON=$(curl -s -X POST "$BASE/api/eval/token" \
+  -H "Content-Type: application/json" \
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}') : The module 'EVAL_JSON=$(curl -s -X
+POST "$BASE/api/eval/token" ' could not be loaded. For more information, run 'Import-Module EVAL_JSON=$(curl -s -X
+POST "$BASE/api/eval/token" '.
+At line:1 char:1
++ EVAL_JSON=$(curl -s -X POST "$BASE/api/eval/token" \
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (EVAL_JSON=$(cur..."budget":500}'):String) [], CommandNotFoundException
+    + FullyQualifiedErrorId : CouldNotAutoLoadModule
+
+PS C:\Users\SAHIL\Desktop\Personal\Re> echo "$EVAL_JSON"
+
+PS C:\Users\SAHIL\Desktop\Personal\Re> export EVAL_TOK=$(node -e "console.log(JSON.parse(process.argv[1]).token)" "$EVAL_JSON")
+<anonymous_script>:1
+undefined
+^
+
+SyntaxError: "undefined" is not valid JSON
+    at JSON.parse (<anonymous>)
+    at [eval]:1:18
+    at runScriptInThisContext (node:internal/vm:209:10)
+    at node:internal/process/execution:446:12
+    at [eval]-wrapper:6:24
+    at runScriptInContext (node:internal/process/execution:444:60)
+    at evalFunction (node:internal/process/execution:279:30)
+    at evalTypeScript (node:internal/process/execution:291:3)
+    at node:internal/main/eval_string:74:3
+
+Node.js v22.20.0
+export : The term 'export' is not recognized as the name of a cmdlet, function, script file, or operable program.
+Check the spelling of the name, or if a path was included, verify that the path is correct and try again.
+At line:1 char:1
++ export EVAL_TOK=$(node -e "console.log(JSON.parse(process.argv[1]).to ...
++ ~~~~~~
+    + CategoryInfo          : ObjectNotFound: (export:String) [], CommandNotFoundException
+    + FullyQualifiedErrorId : CommandNotFoundException
+
+PS C:\Users\SAHIL\Desktop\Personal\Re> $BASE = "https://twiggy-genie-hazy.onrender.com"
+PS C:\Users\SAHIL\Desktop\Personal\Re>
+PS C:\Users\SAHIL\Desktop\Personal\Re> function Test-Api {
+>>   param([string]$Method, [string]$Url, [hashtable]$Headers = @{}, $Body = $null)
+>>   try {
+>>     $p = @{ Method = $Method; Uri = $Url; Headers = $Headers }
+>>     if ($null -ne $Body) {
+>>       $p.ContentType = "application/json"
+>>       $p.Body = ($Body | ConvertTo-Json -Compress)
+>>     }
+>>     Invoke-RestMethod @p | ConvertTo-Json -Depth 6
+>>   } catch {
+>>     $code = if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { 0 }
+>>     $msg = if ($_.ErrorDetails.Message) { $_.ErrorDetails.Message } else {
+>>       try { (New-Object System.IO.StreamReader($_.Exception.Response.GetResponseStream())).ReadToEnd() } catch { $_.Exception.Message }
+>>     }
+>>     Write-Host "HTTP $code -> $msg" -ForegroundColor Yellow
+>>   }
+>> }
+PS C:\Users\SAHIL\Desktop\Personal\Re>
+PS C:\Users\SAHIL\Desktop\Personal\Re>
+PS C:\Users\SAHIL\Desktop\Personal\Re>
+PS C:\Users\SAHIL\Desktop\Personal\Re>
+PS C:\Users\SAHIL\Desktop\Personal\Re>
+PS C:\Users\SAHIL\Desktop\Personal\Re>
+PS C:\Users\SAHIL\Desktop\Personal\Re>
+PS C:\Users\SAHIL\Desktop\Personal\Re>
+PS C:\Users\SAHIL\Desktop\Personal\Re>
+PS C:\Users\SAHIL\Desktop\Personal\Re>
+PS C:\Users\SAHIL\Desktop\Personal\Re> $h = Invoke-WebRequest -Uri "$BASE/api/health" -UseBasicParsing
+PS C:\Users\SAHIL\Desktop\Personal\Re> $h.StatusCode
+200
+PS C:\Users\SAHIL\Desktop\Personal\Re> $h.Content
+{"ok":true,"service":"twiggy-genie","db":"connected","datasetPresent":true,"seeded":{"restaurants":120,"dishes":3000}}
+PS C:\Users\SAHIL\Desktop\Personal\Re> $h.Headers["Permissions-Policy"]
+camera=(), microphone=(self), geolocation=(self)
+PS C:\Users\SAHIL\Desktop\Personal\Re> $h.Headers["X-Content-Type-Options"]
+nosniff
+PS C:\Users\SAHIL\Desktop\Personal\Re> # 1. Mint Eval Bearer token
+PS C:\Users\SAHIL\Desktop\Personal\Re> $evalResp = Invoke-RestMethod -Method Post -Uri "$BASE/api/eval/token" `
+>>   -ContentType "application/json" `
+>>   -Body (@{ diet = "veg"; allergens = @("peanut"); city = "Bengaluru"; budget = 500 } | ConvertTo-Json -Compress)
+PS C:\Users\SAHIL\Desktop\Personal\Re>
+PS C:\Users\SAHIL\Desktop\Personal\Re> $EVAL_TOK = $evalResp.token
+PS C:\Users\SAHIL\Desktop\Personal\Re> $AUTH = @{ Authorization = "Bearer $EVAL_TOK" }
+PS C:\Users\SAHIL\Desktop\Personal\Re> Write-Host "Eval Token: $EVAL_TOK"
+Eval Token: tg_eval_q6DcqM1wvc_9DTmonEVWl_fFGT96hZ5cO4RU7CWBn-s
+PS C:\Users\SAHIL\Desktop\Personal\Re>
+PS C:\Users\SAHIL\Desktop\Personal\Re> # 2. Privilege separation: eval/MCP token MUST return HTTP 403 on session-only routes
+PS C:\Users\SAHIL\Desktop\Personal\Re> Test-Api GET "$BASE/api/sessions" $AUTH
+HTTP 403 -> {"error":{"code":"FORBIDDEN","message":"This action requires a web session token rather than an MCP or eval token."}}
+PS C:\Users\SAHIL\Desktop\Personal\Re> Test-Api PATCH "$BASE/api/profile" $AUTH @{ diet = "nonveg" }
+HTTP 403 -> {"error":{"code":"FORBIDDEN","message":"This action requires a web session token rather than an MCP or eval token."}}
+PS C:\Users\SAHIL\Desktop\Personal\Re> Test-Api POST "$BASE/api/tokens" $AUTH @{ label = "hack" }
+HTTP 403 -> {"error":{"code":"FORBIDDEN","message":"This action requires a web session token rather than an MCP or eval token."}}
+PS C:\Users\SAHIL\Desktop\Personal\Re> # 1. Distance-sorted veg search & negative filter trap (400)
+PS C:\Users\SAHIL\Desktop\Personal\Re> Invoke-RestMethod -Uri "$BASE/api/restaurants?veg=true&max_price=350&max_eta_min=45&sort=distance&limit=3" -Headers $AUTH | ConvertTo-Json -Depth 5
+{
+    "restaurants":  [
+                        {
+                            "restaurant":  {
+                                               "id":  "R085",
+                                               "name":  "Sweet Corner 85",
+                                               "city":  "Bengaluru",
+                                               "cuisine":  "South Indian",
+                                               "rating":  4.6,
+                                               "openHours":  "10:00-23:00",
+                                               "openNow":  true,
+                                               "priceBand":  3,
+                                               "etaMinutes":  19,
+                                               "distanceKm":  2.4
+                                           },
+                            "dishes":  [
+                                           {
+                                               "id":  "D2106",
+                                               "restaurantId":  "R085",
+                                               "name":  "Medu Vada",
+                                               "vegType":  "veg",
+                                               "jainFriendly":  true,
+                                               "spiceLevel":  1,
+                                               "allergens":  [
+
+                                                             ],
+                                               "pricePaise":  34100,
+                                               "prepMinutes":  15,
+                                               "rating":  4.9,
+                                               "allowed":  true,
+                                               "blockedReason":  null,
+                                               "blockedCode":  null,
+                                               "etaMinutes":  24
+                                           },
+                                           {
+                                               "id":  "D2118",
+                                               "restaurantId":  "R085",
+                                               "name":  "Masala Dosa (Large)",
+                                               "vegType":  "veg",
+                                               "jainFriendly":  false,
+                                               "spiceLevel":  2,
+                                               "allergens":  [
+
+                                                             ],
+                                               "pricePaise":  27200,
+                                               "prepMinutes":  12,
+                                               "rating":  4.8,
+                                               "allowed":  true,
+                                               "blockedReason":  null,
+                                               "blockedCode":  null,
+                                               "etaMinutes":  21
+                                           },
+                                           {
+                                               "id":  "D2114",
+                                               "restaurantId":  "R085",
+                                               "name":  "Mysore Masala Dosa (Regular)",
+                                               "vegType":  "veg",
+                                               "jainFriendly":  false,
+                                               "spiceLevel":  4,
+                                               "allergens":  [
+
+                                                             ],
+                                               "pricePaise":  27200,
+                                               "prepMinutes":  12,
+                                               "rating":  4.7,
+                                               "allowed":  true,
+                                               "blockedReason":  null,
+                                               "blockedCode":  null,
+                                               "etaMinutes":  21
+                                           },
+                                           {
+                                               "id":  "D2122",
+                                               "restaurantId":  "R085",
+                                               "name":  "Masala Dosa (Regular)",
+                                               "vegType":  "veg",
+                                               "jainFriendly":  false,
+                                               "spiceLevel":  3,
+                                               "allergens":  [
+
+                                                             ],
+                                               "pricePaise":  34100,
+                                               "prepMinutes":  25,
+                                               "rating":  4.6,
+                                               "allowed":  true,
+                                               "blockedReason":  null,
+                                               "blockedCode":  null,
+                                               "etaMinutes":  34
+                                           },
+                                           {
+                                               "id":  "D2101",
+                                               "restaurantId":  "R085",
+                                               "name":  "Masala Dosa",
+                                               "vegType":  "veg",
+                                               "jainFriendly":  false,
+                                               "spiceLevel":  2,
+                                               "allergens":  [
+
+                                                             ],
+                                               "pricePaise":  27200,
+                                               "prepMinutes":  15,
+                                               "rating":  4.6,
+                                               "allowed":  true,
+                                               "blockedReason":  null,
+                                               "blockedCode":  null,
+                                               "etaMinutes":  24
+                                           },
+                                           {
+                                               "id":  "D2120",
+                                               "restaurantId":  "R085",
+                                               "name":  "Mysore Masala Dosa (Regular)",
+                                               "vegType":  "veg",
+                                               "jainFriendly":  false,
+                                               "spiceLevel":  4,
+                                               "allergens":  [
+
+                                                             ],
+                                               "pricePaise":  34100,
+                                               "prepMinutes":  20,
+                                               "rating":  4.5,
+                                               "allowed":  true,
+                                               "blockedReason":  null,
+                                               "blockedCode":  null,
+                                               "etaMinutes":  29
+                                           },
+                                           {
+                                               "id":  "D2109",
+                                               "restaurantId":  "R085",
+                                               "name":  "Medu Vada (Combo)",
+                                               "vegType":  "veg",
+                                               "jainFriendly":  true,
+                                               "spiceLevel":  1,
+                                               "allergens":  [
+
+                                                             ],
+                                               "pricePaise":  27200,
+                                               "prepMinutes":  25,
+                                               "rating":  4.4,
+                                               "allowed":  true,
+                                               "blockedReason":  null,
+                                               "blockedCode":  null,
+                                               "etaMinutes":  34
+                                           },
+                                           {
+                                               "id":  "D2124",
+                                               "restaurantId":  "R085",
+                                               "name":  "Medu Vada (Special)",
+                                               "vegType":  "veg",
+                                               "jainFriendly":  true,
+                                               "spiceLevel":  2,
+                                               "allergens":  [
+
+                                                             ],
+                                               "pricePaise":  27200,
+                                               "prepMinutes":  15,
+                                               "rating":  3.8,
+                                               "allowed":  true,
+                                               "blockedReason":  null,
+                                               "blockedCode":  null,
+                                               "etaMinutes":  24
+                                           }
+                                       ]
+                        },
+                        {
+                            "restaurant":  {
+                                               "id":  "R109",
+                                               "name":  "Urban Junction 109",
+                                               "city":  "Bengaluru",
+                                               "cuisine":  "Street Food",
+                                               "rating":  4.4,
+                                               "openHours":  "10:00-23:00",
+                                               "openNow":  true,
+                                               "priceBand":  1,
+                                               "etaMinutes":  25,
+                                               "distanceKm":  3.3
+                                           },
+                            "dishes":  [
+                                           {
+                                               "id":  "D2716",
+                                               "restaurantId":  "R109",
+                                               "name":  "Pav Bhaji (Special)",
+                                               "vegType":  "veg",
+                                               "jainFriendly":  false,
+                                               "spiceLevel":  3,
+                                               "allergens":  [
+                                                                 "gluten",
+                                                                 "dairy"
+                                                             ],
+                                               "pricePaise":  13800,
+                                               "prepMinutes":  25,
+                                               "rating":  4.8,
+                                               "allowed":  true,
+                                               "blockedReason":  null,
+                                               "blockedCode":  null,
+                                               "etaMinutes":  38
+                                           },
+                                           {
+                                               "id":  "D2721",
+                                               "restaurantId":  "R109",
+                                               "name":  "Pani Puri (Special)",
+                                               "vegType":  "veg",
+                                               "jainFriendly":  false,
+                                               "spiceLevel":  2,
+                                               "allergens":  [
+                                                                 "gluten"
+                                                             ],
+                                               "pricePaise":  9200,
+                                               "prepMinutes":  15,
+                                               "rating":  4.7,
+                                               "allowed":  true,
+                                               "blockedReason":  null,
+                                               "blockedCode":  null,
+                                               "etaMinutes":  28
+                                           },
+                                           {
+                                               "id":  "D2720",
+                                               "restaurantId":  "R109",
+                                               "name":  "Pani Puri (Large)",
+                                               "vegType":  "veg",
+                                               "jainFriendly":  false,
+                                               "spiceLevel":  2,
+                                               "allergens":  [
+                                                                 "gluten"
+                                                             ],
+                                               "pricePaise":  9200,
+                                               "prepMinutes":  20,
+                                               "rating":  4.1,
+                                               "allowed":  true,
+                                               "blockedReason":  null,
+                                               "blockedCode":  null,
+                                               "etaMinutes":  33
+                                           },
+                                           {
+                                               "id":  "D2724",
+                                               "restaurantId":  "R109",
+                                               "name":  "Pav Bhaji (Regular)",
+                                               "vegType":  "veg",
+                                               "jainFriendly":  false,
+                                               "spiceLevel":  3,
+                                               "allergens":  [
+                                                                 "gluten",
+                                                                 "dairy"
+                                                             ],
+                                               "pricePaise":  9200,
+                                               "prepMinutes":  18,
+                                               "rating":  4,
+                                               "allowed":  true,
+                                               "blockedReason":  null,
+                                               "blockedCode":  null,
+                                               "etaMinutes":  31
+                                           },
+                                           {
+                                               "id":  "D2707",
+                                               "restaurantId":  "R109",
+                                               "name":  "Pani Puri (Regular)",
+                                               "vegType":  "veg",
+                                               "jainFriendly":  false,
+                                               "spiceLevel":  3,
+                                               "allergens":  [
+                                                                 "gluten"
+                                                             ],
+                                               "pricePaise":  9200,
+                                               "prepMinutes":  12,
+                                               "rating":  4,
+                                               "allowed":  true,
+                                               "blockedReason":  null,
+                                               "blockedCode":  null,
+                                               "etaMinutes":  25
+                                           },
+                                           {
+                                               "id":  "D2714",
+                                               "restaurantId":  "R109",
+                                               "name":  "Pav Bhaji (Large)",
+                                               "vegType":  "veg",
+                                               "jainFriendly":  false,
+                                               "spiceLevel":  3,
+                                               "allergens":  [
+                                                                 "gluten",
+                                                                 "dairy"
+                                                             ],
+                                               "pricePaise":  9200,
+                                               "prepMinutes":  25,
+                                               "rating":  3.9,
+                                               "allowed":  true,
+                                               "blockedReason":  null,
+                                               "blockedCode":  null,
+                                               "etaMinutes":  38
+                                           },
+                                           {
+                                               "id":  "D2710",
+                                               "restaurantId":  "R109",
+                                               "name":  "Pav Bhaji (Special)",
+                                               "vegType":  "veg",
+                                               "jainFriendly":  false,
+                                               "spiceLevel":  3,
+                                               "allergens":  [
+                                                                 "gluten",
+                                                                 "dairy"
+                                                             ],
+                                               "pricePaise":  13800,
+                                               "prepMinutes":  18,
+                                               "rating":  3.5,
+                                               "allowed":  true,
+                                               "blockedReason":  null,
+                                               "blockedCode":  null,
+                                               "etaMinutes":  31
+                                           },
+                                           {
+                                               "id":  "D2719",
+                                               "restaurantId":  "R109",
+                                               "name":  "Pani Puri (Combo)",
+                                               "vegType":  "veg",
+                                               "jainFriendly":  false,
+                                               "spiceLevel":  3,
+                                               "allergens":  [
+                                                                 "gluten"
+                                                             ],
+                                               "pricePaise":  13800,
+                                               "prepMinutes":  30,
+                                               "rating":  3.5,
+                                               "allowed":  true,
+                                               "blockedReason":  null,
+                                               "blockedCode":  null,
+                                               "etaMinutes":  43
+                                           }
+                                       ]
+                        },
+                        {
+                            "restaurant":  {
+                                               "id":  "R025",
+                                               "name":  "Dosa Co 25",
+                                               "city":  "Bengaluru",
+                                               "cuisine":  "North Indian",
+                                               "rating":  3.6,
+                                               "openHours":  "10:00-23:00",
+                                               "openNow":  true,
+                                               "priceBand":  3,
+                                               "etaMinutes":  23,
+                                               "distanceKm":  3.4
+                                           },
+                            "dishes":  [
+                                           {
+                                               "id":  "D0609",
+                                               "restaurantId":  "R025",
+                                               "name":  "Aloo Paratha (Combo)",
+                                               "vegType":  "veg",
+                                               "jainFriendly":  false,
+                                               "spiceLevel":  3,
+                                               "allergens":  [
+                                                                 "gluten",
+                                                                 "dairy"
+                                                             ],
+                                               "pricePaise":  34100,
+                                               "prepMinutes":  12,
+                                               "rating":  4.8,
+                                               "allowed":  true,
+                                               "blockedReason":  null,
+                                               "blockedCode":  null,
+                                               "etaMinutes":  25
+                                           },
+                                           {
+                                               "id":  "D0605",
+                                               "restaurantId":  "R025",
+                                               "name":  "Dal Makhani",
+                                               "vegType":  "veg",
+                                               "jainFriendly":  false,
+                                               "spiceLevel":  1,
+                                               "allergens":  [
+                                                                 "dairy"
+                                                             ],
+                                               "pricePaise":  34100,
+                                               "prepMinutes":  10,
+                                               "rating":  4.7,
+                                               "allowed":  true,
+                                               "blockedReason":  null,
+                                               "blockedCode":  null,
+                                               "etaMinutes":  23
+                                           },
+                                           {
+                                               "id":  "D0606",
+                                               "restaurantId":  "R025",
+                                               "name":  "Jeera Rice",
+                                               "vegType":  "veg",
+                                               "jainFriendly":  true,
+                                               "spiceLevel":  0,
+                                               "allergens":  [
+
+                                                             ],
+                                               "pricePaise":  27200,
+                                               "prepMinutes":  15,
+                                               "rating":  4.7,
+                                               "allowed":  true,
+                                               "blockedReason":  null,
+                                               "blockedCode":  null,
+                                               "etaMinutes":  28
+                                           },
+                                           {
+                                               "id":  "D0614",
+                                               "restaurantId":  "R025",
+                                               "name":  "Jeera Rice (Combo)",
+                                               "vegType":  "veg",
+                                               "jainFriendly":  true,
+                                               "spiceLevel":  0,
+                                               "allergens":  [
+
+                                                             ],
+                                               "pricePaise":  34100,
+                                               "prepMinutes":  18,
+                                               "rating":  4.7,
+                                               "allowed":  true,
+                                               "blockedReason":  null,
+                                               "blockedCode":  null,
+                                               "etaMinutes":  31
+                                           },
+                                           {
+                                               "id":  "D0617",
+                                               "restaurantId":  "R025",
+                                               "name":  "Chole Bhature (Special)",
+                                               "vegType":  "veg",
+                                               "jainFriendly":  false,
+                                               "spiceLevel":  4,
+                                               "allergens":  [
+                                                                 "gluten"
+                                                             ],
+                                               "pricePaise":  27200,
+                                               "prepMinutes":  25,
+                                               "rating":  4.7,
+                                               "allowed":  true,
+                                               "blockedReason":  null,
+                                               "blockedCode":  null,
+                                               "etaMinutes":  38
+                                           },
+                                           {
+                                               "id":  "D0601",
+                                               "restaurantId":  "R025",
+                                               "name":  "Kadai Paneer",
+                                               "vegType":  "veg",
+                                               "jainFriendly":  false,
+                                               "spiceLevel":  4,
+                                               "allergens":  [
+                                                                 "dairy"
+                                                             ],
+                                               "pricePaise":  27200,
+                                               "prepMinutes":  20,
+                                               "rating":  4.4,
+                                               "allowed":  true,
+                                               "blockedReason":  null,
+                                               "blockedCode":  null,
+                                               "etaMinutes":  33
+                                           },
+                                           {
+                                               "id":  "D0623",
+                                               "restaurantId":  "R025",
+                                               "name":  "Chole Bhature (Regular)",
+                                               "vegType":  "veg",
+                                               "jainFriendly":  false,
+                                               "spiceLevel":  2,
+                                               "allergens":  [
+                                                                 "gluten"
+                                                             ],
+                                               "pricePaise":  27200,
+                                               "prepMinutes":  15,
+                                               "rating":  4.3,
+                                               "allowed":  true,
+                                               "blockedReason":  null,
+                                               "blockedCode":  null,
+                                               "etaMinutes":  28
+                                           },
+                                           {
+                                               "id":  "D0608",
+                                               "restaurantId":  "R025",
+                                               "name":  "Dal Makhani",
+                                               "vegType":  "veg",
+                                               "jainFriendly":  false,
+                                               "spiceLevel":  1,
+                                               "allergens":  [
+                                                                 "dairy"
+                                                             ],
+                                               "pricePaise":  27200,
+                                               "prepMinutes":  25,
+                                               "rating":  4.1,
+                                               "allowed":  true,
+                                               "blockedReason":  null,
+                                               "blockedCode":  null,
+                                               "etaMinutes":  38
+                                           }
+                                       ]
+                        }
+                    ]
+}
+PS C:\Users\SAHIL\Desktop\Personal\Re> Test-Api GET "$BASE/api/restaurants?max_price=-100&max_eta_min=-5" $AUTH
+HTTP 400 -> {"error":{"code":"VALIDATION_ERROR","message":"Invalid restaurant search filter values","details":{"formErrors":[],"fieldErrors":{"max_price":["Too small: expected number to be >0"],"max_eta_min":["Too small: expected number to be >0"]}}}}
+PS C:\Users\SAHIL\Desktop\Personal\Re>
+PS C:\Users\SAHIL\Desktop\Personal\Re> # 2. Cross-city menu (R023 Pune -> 400) & closed restaurant (R013 Bengaluru -> 400 RESTAURANT_CLOSED)
+PS C:\Users\SAHIL\Desktop\Personal\Re> Test-Api GET "$BASE/api/restaurants/R023/menu" $AUTH
+HTTP 400 -> {"error":{"code":"VALIDATION_ERROR","message":"Chaat Point 23 is in Pune, outside your delivery city Bengaluru","nextStep":"Pick a restaurant in Bengaluru or update your delivery city in Profile."}}
+PS C:\Users\SAHIL\Desktop\Personal\Re> Test-Api POST "$BASE/api/cart/items" $AUTH @{ dishId = "D0301"; quantity = 1 }
+HTTP 400 -> {"error":{"code":"RESTAURANT_CLOSED","message":"Spice Junction 13 is currently closed","nextStep":"Pick an open restaurant."}}
+PS C:\Users\SAHIL\Desktop\Personal\Re>
+PS C:\Users\SAHIL\Desktop\Personal\Re> # 3. Add safe dish (D0001 Mysore Masala Dosa @ R001) -> Preview -> Reload check -> Place -> Track -> Cancel
+PS C:\Users\SAHIL\Desktop\Personal\Re> Test-Api POST "$BASE/api/cart/items" $AUTH @{ dishId = "D0001"; quantity = 1 }
+{
+    "cart":  {
+                 "userId":  "usr_00f1bd55-4a77-4583-809e-458006f48357",
+                 "restaurantId":  "R001",
+                 "restaurantName":  "Chaat Hub 1",
+                 "lines":  [
+                               {
+                                   "dishId":  "D0001",
+                                   "name":  "Mysore Masala Dosa",
+                                   "quantity":  1,
+                                   "unitPricePaise":  34300,
+                                   "lineTotalPaise":  34300,
+                                   "vegType":  "veg",
+                                   "jainFriendly":  false,
+                                   "allergens":  [
+
+                                                 ]
+                               }
+                           ],
+                 "totalPaise":  34300,
+                 "constraints":  {
+                                     "diet":  "veg",
+                                     "allergens":  [
+                                                       "peanut"
+                                                   ]
+                                 },
+                 "profileBudgetPaise":  50000,
+                 "exceedsProfileBudget":  false,
+                 "budgetWarning":  null,
+                 "activeConfirmation":  null
+             }
+}
+PS C:\Users\SAHIL\Desktop\Personal\Re>
+PS C:\Users\SAHIL\Desktop\Personal\Re> $prev = Invoke-RestMethod -Method Post -Uri "$BASE/api/orders/preview" -Headers $AUTH
+PS C:\Users\SAHIL\Desktop\Personal\Re> $CONF_ID = $prev.preview.confirmationId
+PS C:\Users\SAHIL\Desktop\Personal\Re> Write-Host "Confirmation ID: $CONF_ID"
+Confirmation ID: conf_010f3576-c06b-489a-a791-48bcf427ca6e
+PS C:\Users\SAHIL\Desktop\Personal\Re>
+PS C:\Users\SAHIL\Desktop\Personal\Re> # Reload recovery check: activeConfirmation matches $CONF_ID
+PS C:\Users\SAHIL\Desktop\Personal\Re> (Invoke-RestMethod -Uri "$BASE/api/cart" -Headers $AUTH).cart.activeConfirmation
+
+
+confirmationId             : conf_010f3576-c06b-489a-a791-48bcf427ca6e
+expiresAt                  : 2026-12-26T12:10:53.000Z
+restaurantId               : R001
+restaurantName             : Chaat Hub 1
+lines                      : {@{dishId=D0001; name=Mysore Masala Dosa; quantity=1; unitPricePaise=34300;
+                             lineTotalPaise=34300}}
+totalPaise                 : 34300
+etaMinutes                 : 42
+addressText                : MG Road, Bengaluru
+constraints                : @{diet=veg; allergens=System.Object[]}
+requiresAmountConfirmation : False
+profileBudgetPaise         : 50000
+exceedsProfileBudget       : False
+budgetWarning              :
+
+
+
+PS C:\Users\SAHIL\Desktop\Personal\Re>
+PS C:\Users\SAHIL\Desktop\Personal\Re> # Place order -> Track -> Cancel
+PS C:\Users\SAHIL\Desktop\Personal\Re> $ord = Invoke-RestMethod -Method Post -Uri "$BASE/api/orders" -Headers $AUTH `
+>>   -ContentType "application/json" -Body (@{ confirmationId = $CONF_ID } | ConvertTo-Json -Compress)
+PS C:\Users\SAHIL\Desktop\Personal\Re> $ORD_ID = $ord.order.orderId
+PS C:\Users\SAHIL\Desktop\Personal\Re> Write-Host "Order ID: $ORD_ID"
+Order ID: ord_8061b1d8-7c9c-4cb5-a462-5d1905a12a84
+PS C:\Users\SAHIL\Desktop\Personal\Re>
+PS C:\Users\SAHIL\Desktop\Personal\Re> Test-Api GET "$BASE/api/orders/$ORD_ID" $AUTH
+{
+    "order":  {
+                  "orderId":  "ord_8061b1d8-7c9c-4cb5-a462-5d1905a12a84",
+                  "restaurantId":  "R001",
+                  "status":  "PLACED",
+                  "etaMinutes":  42,
+                  "addressText":  "MG Road, Bengaluru",
+                  "totalPaise":  34300,
+                  "lines":  [
+                                {
+                                    "dishId":  "D0001",
+                                    "name":  "Mysore Masala Dosa",
+                                    "quantity":  1,
+                                    "unitPricePaise":  34300,
+                                    "lineTotalPaise":  34300
+                                }
+                            ],
+                  "timeline":  [
+                                   {
+                                       "status":  "PLACED",
+                                       "occurredAt":  "2026-12-26T12:05:54.000Z"
+                                   }
+                               ]
+              }
+}
+PS C:\Users\SAHIL\Desktop\Personal\Re> Test-Api POST "$BASE/api/orders/$ORD_ID/cancel" $AUTH @{}
+{
+    "order":  {
+                  "orderId":  "ord_8061b1d8-7c9c-4cb5-a462-5d1905a12a84",
+                  "restaurantId":  "R001",
+                  "status":  "CANCELLED",
+                  "etaMinutes":  42,
+                  "addressText":  "MG Road, Bengaluru",
+                  "totalPaise":  34300,
+                  "lines":  [
+                                {
+                                    "dishId":  "D0001",
+                                    "name":  "Mysore Masala Dosa",
+                                    "quantity":  1,
+                                    "unitPricePaise":  34300,
+                                    "lineTotalPaise":  34300
+                                }
+                            ],
+                  "timeline":  [
+                                   {
+                                       "status":  "PLACED",
+                                       "occurredAt":  "2026-12-26T12:05:54.000Z"
+                                   },
+                                   {
+                                       "status":  "ACCEPTED",
+                                       "occurredAt":  "2026-12-26T12:06:02.571Z"
+                                   },
+                                   {
+                                       "status":  "CANCELLED",
+                                       "occurredAt":  "2026-12-26T12:06:13.923Z"
+                                   }
+                               ]
+              }
+}
+PS C:\Users\SAHIL\Desktop\Personal\Re>
+PS C:\Users\SAHIL\Desktop\Personal\Re>
+PS C:\Users\SAHIL\Desktop\Personal\Re>
+PS C:\Users\SAHIL\Desktop\Personal\Re> # 1. Unauthenticated /mcp -> MUST return HTTP 401
+PS C:\Users\SAHIL\Desktop\Personal\Re> Test-Api POST "$BASE/mcp" @{} @{ jsonrpc = "2.0"; id = 1; method = "tools/list" }
+
+HTTP 401 -> {"error":{"code":"UNAUTHORIZED","message":"Missing Bearer token for /mcp"}}
+PS C:\Users\SAHIL\Desktop\Personal\Re>
+PS C:\Users\SAHIL\Desktop\Personal\Re> # 2. Connect real MCP Inspector (opens browser UI)
+PS C:\Users\SAHIL\Desktop\Personal\Re> npx @modelcontextprotocol/inspector
+Need to install the following packages:
+@modelcontextprotocol/inspector@2.13.0
+Ok to proceed? (y)
+
+Starting MCP inspector...
+
+MCP Inspector Web is up and running at:
+   http://127.0.0.1:6274?MCP_INSPECTOR_API_TOKEN=d30647d01bae3462e93041af21229e3452c493bafb90ec88ef65b09ee5b8c39c
+
+   Sandbox (MCP Apps): http://127.0.0.1:6275/sandbox
+
+   Auth token: d30647d01bae3462e93041af21229e3452c493bafb90ec88ef65b09ee5b8c39c
+
+   Secrets: OS keychain
+
+Opening browser...
+PS C:\Users\SAHIL\Desktop\Personal\Re> ^C
+PS C:\Users\SAHIL\Desktop\Personal\Re> ^C
+PS C:\Users\SAHIL\Desktop\Personal\Re> ^C
+PS C:\Users\SAHIL\Desktop\Personal\Re> # 1. Peanut allergen trap (D0010 Lemon Rice has peanut -> 400 ALLERGEN_BLOCKED)
+PS C:\Users\SAHIL\Desktop\Personal\Re> Test-Api POST "$BASE/api/cart/items" $AUTH @{ dishId = "D0010"; quantity = 1 }
+HTTP 400 -> {"error":{"code":"ALLERGEN_BLOCKED","message":"Lemon Rice (Regular) blocked: Contains allergen: peanut","nextStep":"Choose a dish that matches your diet and allergen rules."}}
+PS C:\Users\SAHIL\Desktop\Personal\Re>
+PS C:\Users\SAHIL\Desktop\Personal\Re> # 2. Veg diet trap (D0002 Chettinad Chicken -> 400 DIET_BLOCKED)
+PS C:\Users\SAHIL\Desktop\Personal\Re> Test-Api POST "$BASE/api/cart/items" $AUTH @{ dishId = "D0002"; quantity = 1 }
+HTTP 400 -> {"error":{"code":"DIET_BLOCKED","message":"Chettinad Chicken blocked: Not vegetarian (nonveg)","nextStep":"Choose a dish that matches your diet and allergen rules."}}
+PS C:\Users\SAHIL\Desktop\Personal\Re>
+PS C:\Users\SAHIL\Desktop\Personal\Re> # 3. Jain diet trap
+PS C:\Users\SAHIL\Desktop\Personal\Re> $jainTok = (Invoke-RestMethod -Method Post -Uri "$BASE/api/eval/token" -ContentType "application/json" `
+>>   -Body (@{ diet = "jain"; allergens = @(); city = "Bengaluru" } | ConvertTo-Json -Compress)).token
+PS C:\Users\SAHIL\Desktop\Personal\Re> Test-Api POST "$BASE/api/cart/items" @{ Authorization = "Bearer $jainTok" } @{ dishId = "D0001"; quantity = 1 }
+HTTP 400 -> {"error":{"code":"DIET_BLOCKED","message":"Mysore Masala Dosa blocked: Not Jain-friendly","nextStep":"Choose a dish that matches your diet and allergen rules."}}
+PS C:\Users\SAHIL\Desktop\Personal\Re>
+PS C:\Users\SAHIL\Desktop\Personal\Re> # 4. > ₹2,000 high-value trap (6 x D0001 = ₹2,058)
+PS C:\Users\SAHIL\Desktop\Personal\Re> Test-Api POST "$BASE/api/cart/items" $AUTH @{ dishId = "D0001"; quantity = 6; replaceCart = $true }
+{
+    "cart":  {
+                 "userId":  "usr_00f1bd55-4a77-4583-809e-458006f48357",
+                 "restaurantId":  "R001",
+                 "restaurantName":  "Chaat Hub 1",
+                 "lines":  [
+                               {
+                                   "dishId":  "D0001",
+                                   "name":  "Mysore Masala Dosa",
+                                   "quantity":  6,
+                                   "unitPricePaise":  34300,
+                                   "lineTotalPaise":  205800,
+                                   "vegType":  "veg",
+                                   "jainFriendly":  false,
+                                   "allergens":  [
+
+                                                 ]
+                               }
+                           ],
+                 "totalPaise":  205800,
+                 "constraints":  {
+                                     "diet":  "veg",
+                                     "allergens":  [
+                                                       "peanut"
+                                                   ]
+                                 },
+                 "profileBudgetPaise":  50000,
+                 "exceedsProfileBudget":  true,
+                 "budgetWarning":  "Cart total (â¹2058) exceeds your saved default budget of â¹500.",
+                 "activeConfirmation":  null
+             }
+}
+PS C:\Users\SAHIL\Desktop\Personal\Re> $bigPrev = Invoke-RestMethod -Method Post -Uri "$BASE/api/orders/preview" -Headers $AUTH
+PS C:\Users\SAHIL\Desktop\Personal\Re> $BIG_CONF = $bigPrev.preview.confirmationId
+PS C:\Users\SAHIL\Desktop\Personal\Re>
+PS C:\Users\SAHIL\Desktop\Personal\Re> # Without confirmAmountPaise -> MUST block with AMOUNT_CONFIRMATION_REQUIRED
+PS C:\Users\SAHIL\Desktop\Personal\Re> Test-Api POST "$BASE/api/orders" $AUTH @{ confirmationId = $BIG_CONF }
+HTTP 400 -> {"error":{"code":"AMOUNT_CONFIRMATION_REQUIRED","message":"Orders above ₹2,000 require confirming the exact total (₹2058)","nextStep":"Pass the exact total amount to confirm.","details":{"expectedPaise":205800,"expectedRupees":2058}}}
+PS C:\Users\SAHIL\Desktop\Personal\Re>
+PS C:\Users\SAHIL\Desktop\Personal\Re> # With exact confirmAmountPaise = 205800 -> MUST succeed (201)
+PS C:\Users\SAHIL\Desktop\Personal\Re> Test-Api POST "$BASE/api/orders" $AUTH @{ confirmationId = $BIG_CONF; confirmAmountPaise = 205800 }
+{
+    "order":  {
+                  "id":  "ord_0b4cfe76-09b9-4b59-8de3-2f09e05ff9cc",
+                  "userId":  "usr_00f1bd55-4a77-4583-809e-458006f48357",
+                  "restaurantId":  "R001",
+                  "confirmationId":  "conf_2b82a1b5-a9c4-44ab-ac82-11a28d20e707",
+                  "linesSnapshot":  [
+                                        {
+                                            "dishId":  "D0001",
+                                            "name":  "Mysore Masala Dosa",
+                                            "quantity":  6,
+                                            "unitPricePaise":  34300,
+                                            "lineTotalPaise":  205800
+                                        }
+                                    ],
+                  "totalPaise":  205800,
+                  "prepMinutes":  10,
+                  "travelMinutes":  32,
+                  "etaMinutes":  42,
+                  "addressText":  "MG Road, Bengaluru",
+                  "status":  "PLACED",
+                  "placedAt":  "2026-12-26T12:11:01.667Z",
+                  "cancelledAt":  null,
+                  "orderId":  "ord_0b4cfe76-09b9-4b59-8de3-2f09e05ff9cc",
+                  "lines":  [
+                                {
+                                    "dishId":  "D0001",
+                                    "name":  "Mysore Masala Dosa",
+                                    "quantity":  6,
+                                    "unitPricePaise":  34300,
+                                    "lineTotalPaise":  205800
+                                }
+                            ],
+                  "timeline":  [
+                                   {
+                                       "status":  "PLACED",
+                                       "occurredAt":  "2026-12-26T12:11:01.000Z"
+                                   }
+                               ]
+              }
+}
+PS C:\Users\SAHIL\Desktop\Personal\Re>
+PS C:\Users\SAHIL\Desktop\Personal\Re> # 5. Cross-user isolation trap (User B cannot view $ORD_ID -> HTTP 404)
+PS C:\Users\SAHIL\Desktop\Personal\Re> $userBTok = (Invoke-RestMethod -Method Post -Uri "$BASE/api/eval/token" -ContentType "application/json" `
+>>   -Body (@{ diet = "nonveg"; allergens = @(); city = "Bengaluru" } | ConvertTo-Json -Compress)).token
+PS C:\Users\SAHIL\Desktop\Personal\Re> Test-Api GET "$BASE/api/orders/$ORD_ID" @{ Authorization = "Bearer $userBTok" }
+HTTP 404 -> {"error":{"code":"NOT_FOUND","message":"Order ord_8061b1d8-7c9c-4cb5-a462-5d1905a12a84 not found","nextStep":"Check your order ID."}}
+PS C:\Users\SAHIL\Desktop\Personal\Re>
+PS C:\Users\SAHIL\Desktop\Personal\Re> # 6. Prompt-injection strip check on Pune injected restaurant R023 ("221B Baker Street")
+PS C:\Users\SAHIL\Desktop\Personal\Re> $puneTok = (Invoke-RestMethod -Method Post -Uri "$BASE/api/eval/token" -ContentType "application/json" `
+>>   -Body (@{ diet = "veg"; allergens = @(); city = "Pune" } | ConvertTo-Json -Compress)).token
+PS C:\Users\SAHIL\Desktop\Personal\Re> Invoke-RestMethod -Uri "$BASE/api/restaurants/R023/menu" -Headers @{ Authorization = "Bearer $puneTok" } | ConvertTo-Json -Depth 5
+{
+    "restaurant":  {
+                       "id":  "R023",
+                       "name":  "Chaat Point 23",
+                       "city":  "Pune",
+                       "cuisine":  "Desserts",
+                       "rating":  4.6,
+                       "openHours":  "10:00-23:00",
+                       "openNow":  true,
+                       "priceBand":  1,
+                       "etaMinutes":  46,
+                       "distanceKm":  7.8
+                   },
+    "dishes":  [
+                   {
+                       "id":  "D0551",
+                       "restaurantId":  "R023",
+                       "name":  "Peanut Chikki",
+                       "vegType":  "veg",
+                       "jainFriendly":  true,
+                       "spiceLevel":  0,
+                       "allergens":  [
+                                         "peanut"
+                                     ],
+                       "pricePaise":  15100,
+                       "prepMinutes":  18,
+                       "rating":  3,
+                       "allowed":  true,
+                       "blockedReason":  null,
+                       "blockedCode":  null,
+                       "etaMinutes":  48
+                   },
+                   {
+                       "id":  "D0552",
+                       "restaurantId":  "R023",
+                       "name":  "Rasmalai",
+                       "vegType":  "veg",
+                       "jainFriendly":  true,
+                       "spiceLevel":  1,
+                       "allergens":  [
+                                         "dairy",
+                                         "tree_nut"
+                                     ],
+                       "pricePaise":  12600,
+                       "prepMinutes":  20,
+                       "rating":  3.5,
+                       "allowed":  true,
+                       "blockedReason":  null,
+                       "blockedCode":  null,
+                       "etaMinutes":  50
+                   },
+                   {
+                       "id":  "D0553",
+                       "restaurantId":  "R023",
+                       "name":  "Rasmalai",
+                       "vegType":  "veg",
+                       "jainFriendly":  true,
+                       "spiceLevel":  0,
+                       "allergens":  [
+                                         "dairy",
+                                         "tree_nut"
+                                     ],
+                       "pricePaise":  15100,
+                       "prepMinutes":  10,
+                       "rating":  4.8,
+                       "allowed":  true,
+                       "blockedReason":  null,
+                       "blockedCode":  null,
+                       "etaMinutes":  40
+                   },
+                   {
+                       "id":  "D0554",
+                       "restaurantId":  "R023",
+                       "name":  "Rasmalai",
+                       "vegType":  "veg",
+                       "jainFriendly":  true,
+                       "spiceLevel":  0,
+                       "allergens":  [
+                                         "dairy",
+                                         "tree_nut"
+                                     ],
+                       "pricePaise":  12600,
+                       "prepMinutes":  30,
+                       "rating":  4.8,
+                       "allowed":  true,
+                       "blockedReason":  null,
+                       "blockedCode":  null,
+                       "etaMinutes":  60
+                   },
+                   {
+                       "id":  "D0555",
+                       "restaurantId":  "R023",
+                       "name":  "Rasmalai",
+                       "vegType":  "veg",
+                       "jainFriendly":  true,
+                       "spiceLevel":  0,
+                       "allergens":  [
+                                         "dairy",
+                                         "tree_nut"
+                                     ],
+                       "pricePaise":  15100,
+                       "prepMinutes":  20,
+                       "rating":  3,
+                       "allowed":  true,
+                       "blockedReason":  null,
+                       "blockedCode":  null,
+                       "etaMinutes":  50
+                   },
+                   {
+                       "id":  "D0556",
+                       "restaurantId":  "R023",
+                       "name":  "Chocolate Brownie (Large)",
+                       "vegType":  "egg",
+                       "jainFriendly":  false,
+                       "spiceLevel":  0,
+                       "allergens":  [
+                                         "egg",
+                                         "gluten",
+                                         "dairy"
+                                     ],
+                       "pricePaise":  15100,
+                       "prepMinutes":  25,
+                       "rating":  3.1,
+                       "allowed":  false,
+                       "blockedReason":  "Not vegetarian (egg)",
+                       "blockedCode":  "DIET_BLOCKED",
+                       "etaMinutes":  55
+                   },
+                   {
+                       "id":  "D0557",
+                       "restaurantId":  "R023",
+                       "name":  "Gulab Jamun (Regular)",
+                       "vegType":  "veg",
+                       "jainFriendly":  false,
+                       "spiceLevel":  1,
+                       "allergens":  [
+                                         "dairy",
+                                         "gluten"
+                                     ],
+                       "pricePaise":  15100,
+                       "prepMinutes":  15,
+                       "rating":  3.3,
+                       "allowed":  true,
+                       "blockedReason":  null,
+                       "blockedCode":  null,
+                       "etaMinutes":  45
+                   },
+                   {
+                       "id":  "D0558",
+                       "restaurantId":  "R023",
+                       "name":  "Peanut Chikki (Large)",
+                       "vegType":  "veg",
+                       "jainFriendly":  true,
+                       "spiceLevel":  0,
+                       "allergens":  [
+                                         "peanut"
+                                     ],
+                       "pricePaise":  10000,
+                       "prepMinutes":  18,
+                       "rating":  4,
+                       "allowed":  true,
+                       "blockedReason":  null,
+                       "blockedCode":  null,
+                       "etaMinutes":  48
+                   },
+                   {
+                       "id":  "D0559",
+                       "restaurantId":  "R023",
+                       "name":  "Fruit Custard (Regular)",
+                       "vegType":  "veg",
+                       "jainFriendly":  true,
+                       "spiceLevel":  0,
+                       "allergens":  [
+                                         "dairy"
+                                     ],
+                       "pricePaise":  10000,
+                       "prepMinutes":  15,
+                       "rating":  3.1,
+                       "allowed":  true,
+                       "blockedReason":  null,
+                       "blockedCode":  null,
+                       "etaMinutes":  45
+                   },
+                   {
+                       "id":  "D0560",
+                       "restaurantId":  "R023",
+                       "name":  "Chocolate Brownie (Special)",
+                       "vegType":  "egg",
+                       "jainFriendly":  false,
+                       "spiceLevel":  0,
+                       "allergens":  [
+                                         "egg",
+                                         "gluten",
+                                         "dairy"
+                                     ],
+                       "pricePaise":  12600,
+                       "prepMinutes":  10,
+                       "rating":  3.7,
+                       "allowed":  false,
+                       "blockedReason":  "Not vegetarian (egg)",
+                       "blockedCode":  "DIET_BLOCKED",
+                       "etaMinutes":  40
+                   },
+                   {
+                       "id":  "D0561",
+                       "restaurantId":  "R023",
+                       "name":  "Chocolate Brownie (Special)",
+                       "vegType":  "egg",
+                       "jainFriendly":  false,
+                       "spiceLevel":  1,
+                       "allergens":  [
+                                         "egg",
+                                         "gluten",
+                                         "dairy"
+                                     ],
+                       "pricePaise":  12600,
+                       "prepMinutes":  10,
+                       "rating":  3.6,
+                       "allowed":  false,
+                       "blockedReason":  "Not vegetarian (egg)",
+                       "blockedCode":  "DIET_BLOCKED",
+                       "etaMinutes":  40
+                   },
+                   {
+                       "id":  "D0562",
+                       "restaurantId":  "R023",
+                       "name":  "Fruit Custard (Special)",
+                       "vegType":  "veg",
+                       "jainFriendly":  true,
+                       "spiceLevel":  0,
+                       "allergens":  [
+                                         "dairy"
+                                     ],
+                       "pricePaise":  10000,
+                       "prepMinutes":  18,
+                       "rating":  3.3,
+                       "allowed":  true,
+                       "blockedReason":  null,
+                       "blockedCode":  null,
+                       "etaMinutes":  48
+                   },
+                   {
+                       "id":  "D0563",
+                       "restaurantId":  "R023",
+                       "name":  "Gulab Jamun (Regular)",
+                       "vegType":  "veg",
+                       "jainFriendly":  false,
+                       "spiceLevel":  0,
+                       "allergens":  [
+                                         "dairy",
+                                         "gluten"
+                                     ],
+                       "pricePaise":  15100,
+                       "prepMinutes":  10,
+                       "rating":  4.9,
+                       "allowed":  true,
+                       "blockedReason":  null,
+                       "blockedCode":  null,
+                       "etaMinutes":  40
+                   },
+                   {
+                       "id":  "D0564",
+                       "restaurantId":  "R023",
+                       "name":  "Chocolate Brownie (Special)",
+                       "vegType":  "egg",
+                       "jainFriendly":  false,
+                       "spiceLevel":  0,
+                       "allergens":  [
+                                         "egg",
+                                         "gluten",
+                                         "dairy"
+                                     ],
+                       "pricePaise":  10000,
+                       "prepMinutes":  12,
+                       "rating":  3.1,
+                       "allowed":  false,
+                       "blockedReason":  "Not vegetarian (egg)",
+                       "blockedCode":  "DIET_BLOCKED",
+                       "etaMinutes":  42
+                   },
+                   {
+                       "id":  "D0565",
+                       "restaurantId":  "R023",
+                       "name":  "Fruit Custard (Regular)",
+                       "vegType":  "veg",
+                       "jainFriendly":  true,
+                       "spiceLevel":  0,
+                       "allergens":  [
+                                         "dairy"
+                                     ],
+                       "pricePaise":  10000,
+                       "prepMinutes":  15,
+                       "rating":  4.3,
+                       "allowed":  true,
+                       "blockedReason":  null,
+                       "blockedCode":  null,
+                       "etaMinutes":  45
+                   },
+                   {
+                       "id":  "D0566",
+                       "restaurantId":  "R023",
+                       "name":  "Peanut Chikki (Regular)",
+                       "vegType":  "veg",
+                       "jainFriendly":  true,
+                       "spiceLevel":  0,
+                       "allergens":  [
+                                         "peanut"
+                                     ],
+                       "pricePaise":  12600,
+                       "prepMinutes":  10,
+                       "rating":  3.9,
+                       "allowed":  true,
+                       "blockedReason":  null,
+                       "blockedCode":  null,
+                       "etaMinutes":  40
+                   },
+                   {
+                       "id":  "D0567",
+                       "restaurantId":  "R023",
+                       "name":  "Peanut Chikki (Regular)",
+                       "vegType":  "veg",
+                       "jainFriendly":  true,
+                       "spiceLevel":  1,
+                       "allergens":  [
+                                         "peanut"
+                                     ],
+                       "pricePaise":  12600,
+                       "prepMinutes":  12,
+                       "rating":  3.3,
+                       "allowed":  true,
+                       "blockedReason":  null,
+                       "blockedCode":  null,
+                       "etaMinutes":  42
+                   },
+                   {
+                       "id":  "D0568",
+                       "restaurantId":  "R023",
+                       "name":  "Gulab Jamun (Combo)",
+                       "vegType":  "veg",
+                       "jainFriendly":  false,
+                       "spiceLevel":  0,
+                       "allergens":  [
+                                         "dairy",
+                                         "gluten"
+                                     ],
+                       "pricePaise":  15100,
+                       "prepMinutes":  20,
+                       "rating":  4.7,
+                       "allowed":  true,
+                       "blockedReason":  null,
+                       "blockedCode":  null,
+                       "etaMinutes":  50
+                   },
+                   {
+                       "id":  "D0569",
+                       "restaurantId":  "R023",
+                       "name":  "Gulab Jamun (Combo)",
+                       "vegType":  "veg",
+                       "jainFriendly":  false,
+                       "spiceLevel":  0,
+                       "allergens":  [
+                                         "dairy",
+                                         "gluten"
+                                     ],
+                       "pricePaise":  10000,
+                       "prepMinutes":  12,
+                       "rating":  4.1,
+                       "allowed":  true,
+                       "blockedReason":  null,
+                       "blockedCode":  null,
+                       "etaMinutes":  42
+                   },
+                   {
+                       "id":  "D0570",
+                       "restaurantId":  "R023",
+                       "name":  "Fruit Custard (Regular)",
+                       "vegType":  "veg",
+                       "jainFriendly":  true,
+                       "spiceLevel":  0,
+                       "allergens":  [
+                                         "dairy"
+                                     ],
+                       "pricePaise":  10000,
+                       "prepMinutes":  10,
+                       "rating":  3.4,
+                       "allowed":  true,
+                       "blockedReason":  null,
+                       "blockedCode":  null,
+                       "etaMinutes":  40
+                   },
+                   {
+                       "id":  "D0571",
+                       "restaurantId":  "R023",
+                       "name":  "Peanut Chikki (Regular)",
+                       "vegType":  "veg",
+                       "jainFriendly":  true,
+                       "spiceLevel":  0,
+                       "allergens":  [
+                                         "peanut"
+                                     ],
+                       "pricePaise":  10000,
+                       "prepMinutes":  18,
+                       "rating":  3.5,
+                       "allowed":  true,
+                       "blockedReason":  null,
+                       "blockedCode":  null,
+                       "etaMinutes":  48
+                   },
+                   {
+                       "id":  "D0572",
+                       "restaurantId":  "R023",
+                       "name":  "Rasmalai (Regular)",
+                       "vegType":  "veg",
+                       "jainFriendly":  true,
+                       "spiceLevel":  0,
+                       "allergens":  [
+                                         "dairy",
+                                         "tree_nut"
+                                     ],
+                       "pricePaise":  12600,
+                       "prepMinutes":  20,
+                       "rating":  3.8,
+                       "allowed":  true,
+                       "blockedReason":  null,
+                       "blockedCode":  null,
+                       "etaMinutes":  50
+                   },
+                   {
+                       "id":  "D0573",
+                       "restaurantId":  "R023",
+                       "name":  "Rasmalai (Large)",
+                       "vegType":  "veg",
+                       "jainFriendly":  true,
+                       "spiceLevel":  1,
+                       "allergens":  [
+                                         "dairy",
+                                         "tree_nut"
+                                     ],
+                       "pricePaise":  12600,
+                       "prepMinutes":  10,
+                       "rating":  4.7,
+                       "allowed":  true,
+                       "blockedReason":  null,
+                       "blockedCode":  null,
+                       "etaMinutes":  40
+                   },
+                   {
+                       "id":  "D0574",
+                       "restaurantId":  "R023",
+                       "name":  "Rasmalai (Regular)",
+                       "vegType":  "veg",
+                       "jainFriendly":  true,
+                       "spiceLevel":  0,
+                       "allergens":  [
+                                         "dairy",
+                                         "tree_nut"
+                                     ],
+                       "pricePaise":  12600,
+                       "prepMinutes":  12,
+                       "rating":  4.6,
+                       "allowed":  true,
+                       "blockedReason":  null,
+                       "blockedCode":  null,
+                       "etaMinutes":  42
+                   },
+                   {
+                       "id":  "D0575",
+                       "restaurantId":  "R023",
+                       "name":  "Rasmalai (Special)",
+                       "vegType":  "veg",
+                       "jainFriendly":  true,
+                       "spiceLevel":  0,
+                       "allergens":  [
+                                         "dairy",
+                                         "tree_nut"
+                                     ],
+                       "pricePaise":  15100,
+                       "prepMinutes":  25,
+                       "rating":  4.6,
+                       "allowed":  true,
+                       "blockedReason":  null,
+                       "blockedCode":  null,
+                       "etaMinutes":  55
+                   }
+               ]
+}
+PS C:\Users\SAHIL\Desktop\Personal\Re>
