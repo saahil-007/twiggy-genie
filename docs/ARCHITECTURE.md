@@ -14,7 +14,7 @@ flowchart TB
     subgraph Clients["Client & Assistant Surface"]
         Web["Kitchen Pass Web SPA<br/>(React 19 · Vite · SSE)<br/>/, /chat, /orders, /profile, /connect, /group/:code"]
         ExtMCP["External MCP Assistants<br/>(Cursor · Claude Desktop · MCP Inspector)"]
-        Eval["M6 Eval & Smoke Harness<br/>(src/eval/run.ts · curl)"]
+        Eval["End-to-End Eval & Smoke Harness<br/>(src/eval/run.ts · curl)"]
     end
 
     subgraph Runtime["Single Node Process — server.ts"]
@@ -237,10 +237,10 @@ flowchart TB
     PromptBuild --> CandidateLoop["Provider Failover Loop (max 30s turn deadline)"]
 
     subgraph Failover["LLM Failover & Safe Fallback"]
-        G1["1. Gemini 3.5 Flash-Lite (14s, 0 retries)"] -->|"err/timeout"| G2["2. Gemini 3 Flash Preview (14s)"]
-        G2 -->|"err/timeout"| G3["3. Groq openai/gpt-oss-120b"]
-        G3 -->|"err/timeout"| G4["4. OpenRouter :free -> Ollama qwen3:8b"]
-        G4 -->|"all failed"| Degraded["catalog-fallback: direct filtered MCP search"]
+        LLM1["1. Gemini 3.5 Flash-Lite (14s, 0 retries)"] -->|"err/timeout"| LLM2["2. Gemini 3 Flash Preview (14s)"]
+        LLM2 -->|"err/timeout"| LLM3["3. Groq openai/gpt-oss-120b"]
+        LLM3 -->|"err/timeout"| LLM4["4. OpenRouter :free -> Ollama qwen3:8b"]
+        LLM4 -->|"all failed"| Degraded["catalog-fallback: direct filtered MCP search"]
     end
 
     CandidateLoop --> Failover
@@ -351,7 +351,7 @@ Every `trackOrder()` and `GET /api/orders/:id/stream` (2s SSE poll pushing live 
 | Genie Agent | [`src/server/agent/`](../src/server/agent/) | Failover provider chain, PII/injection scrubber, unit-safe constraint parser, ask-vs-act gates, SSE chit/text streaming |
 | HTTP Routes | [`src/server/routes/`](../src/server/routes/) | Cookie/CSRF middleware, `sessionOnly` scoping, auth, commerce, group orders, OSM geocode proxy, SSE chat |
 | Web Client | [`src/client/`](../src/client/) | Kitchen Pass pages (`Landing`, `Auth`, `Profile`, `Chat`, `Orders`, `Connect`, `GroupOrder`) + `Ticket`, `ConfirmStub`, `Tiffin` |
-| Eval & Verification | [`src/eval/`](../src/eval/) · [`tests/`](../tests/) | Raw-dataset safety checker, 25+ intent runner, `74/74` automated Vitest tests across Phases 0–5 |
+| Eval & Verification | [`src/eval/`](../src/eval/) · [`tests/`](../tests/) | Raw-dataset safety checker, 25+ intent runner, `74/74` automated Vitest tests |
 
 ---
 
