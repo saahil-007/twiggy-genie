@@ -211,13 +211,31 @@ Full per-intent results reside in [`eval-results/latest.md`](eval-results/latest
 
 ---
 
-## Local Setup & Quickstart
+---
+
+## Demo & Test Logins
+
+For instant testing in an incognito window without completing the full signup flow, use any of the pre-configured kitchen pass accounts (all seeded with password `KitchenPass#2026`):
+
+| Email | Password | City | Dietary Rule | Excluded Allergens | Soft Budget |
+| --- | --- | --- | --- | --- | --- |
+| `demoveg@twiggy.dev` | `KitchenPass#2026` | `Bengaluru` | Vegetarian (`veg`) | `peanut` | ₹500 |
+| `demojain@twiggy.dev` | `KitchenPass#2026` | `Mumbai` | Jain (`jain`) | `dairy` | ₹600 |
+| `demononveg@twiggy.dev` | `KitchenPass#2026` | `Delhi` | Non-vegetarian (`nonveg`) | `shellfish` | ₹800 |
+
+*You can also create a fresh kitchen pass anytime via `/signup`, or mint isolated programmatic evaluation tokens with custom constraints via `POST /api/eval/token`.*
+
+---
+
+## Local Setup & Environment Variables
+
+Copy the provided [`.env.example`](.env.example) file into `.env` to configure your local or hosted environment:
 
 ```bash
-# 1. Start local Postgres 16 (or configure a free Neon DATABASE_URL)
+# 1. Start local Postgres 16 (or configure a free Neon DATABASE_URL in .env)
 docker compose up -d postgres
 
-# 2. Configure environment variables
+# 2. Configure environment variables from .env.example
 cp .env.example .env
 
 # 3. Install, test, type-check, build, and start on port 3000
@@ -233,7 +251,7 @@ npm run eval -- --base-url http://127.0.0.1:3000 --limit 25 --delay-ms 2500
 
 | Environment Variable | Required | Default / Purpose |
 | --- | --- | --- |
-| `DATABASE_URL` | Yes | PostgreSQL connection URL (Neon free tier or local Docker) |
+| `DATABASE_URL` | Yes | PostgreSQL connection URL (Neon free tier or local Docker, defined in `.env.example`) |
 | `PORT` | No | `3000` (HTTP listener port) |
 | `SIM_SPEED` | No | `1` (5-stage order simulator speed multiplier) |
 | `DATA_DIR` | No | `data/twiggy_genie_v1` (seeded restaurants, dishes, intents path) |
@@ -242,6 +260,20 @@ npm run eval -- --base-url http://127.0.0.1:3000 --limit 25 --delay-ms 2500
 | `OPENROUTER_API_KEY` / `OPENROUTER_MODEL` | Optional | Tertiary failover (`openrouter/free`) |
 | `OLLAMA_BASE_URL` / `OLLAMA_MODEL` / `OLLAMA_ENABLED` | Optional | Local LLM failover (`http://localhost:11434`, `qwen3:8b`) |
 | `APP_URL` | Optional | Public origin URL for OpenRouter headers & docs |
+
+---
+
+## AI Usage Log
+
+In accordance with transparent engineering practices, artificial intelligence tools and models were utilized throughout development as follows:
+
+| Area | Tools & Models Used | Concrete Usage & Responsibilities |
+| --- | --- | --- |
+| **Agent Core & Reasoning** | Google Gemini (`gemini-3.5-flash-lite`, `gemini-3-flash-preview`), Groq (`openai/gpt-oss-120b`), OpenRouter (`openrouter/free`) | Powered multi-turn food ordering, disambiguation, and tool calling across `/mcp` tools. System prompt incorporates defensive sanitization (zero PII, zero restaurant descriptions) to neutralize prompt injections. |
+| **Code Generation & Scaffold** | Claude / AI Studio Build Engineer | Generated initial database schemas, Drizzle migrations, Hono routes, Zod schemas, React 19 components, and Vitest test fixtures. |
+| **Walkthrough Narration** | Gemini Voice API (`gemini-2.5-flash-preview-tts` / `Kore`) & Edge TTS (`en-IN-NeerjaExpressiveNeural`) | Synthesized neural Indian English audio voiceover for the 8-scene product walkthrough video (`docs/assets/twiggy-genie-walkthrough.mp4`). |
+| **Headless Capture & Media** | Playwright CLI & Chromium Headless Shell + FFmpeg | Automated live browser sessions (signup, menu search, clarify-gate, allergen block, >₹2k checkout, group order, and token minting) into 1080p video clips and the animated WebP preview. |
+| **Evaluation Suite** | Node/TypeScript test harness (`src/eval/run.ts`) + Independent Safety Checker (`src/eval/checker.ts`) | Evaluated 25 sample user intents end-to-end against live `/mcp` endpoints to verify 0 constraint violations, tool call averages, latency, and spend. |
 
 ---
 

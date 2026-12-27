@@ -140,6 +140,53 @@ export class MemoryAuthStore implements AuthStore {
 
   constructor(domainStore: MemoryDomainStore) {
     this.domainStore = domainStore;
+    const defaultHash = '$argon2id$v=19$m=19456,t=2,p=1$PppmFFs2zT7P6iKm2iRdKw$2I72+pqvbM3dHQ6NGXE2kyIp0MdycwNrY/9sJHr4BPE';
+    const demoSeed: UserProfile[] = [
+      {
+        id: 'usr_demo_veg_blr',
+        email: 'demoveg@twiggy.dev',
+        name: 'Meera (Veg · No Peanut)',
+        phone: '+919876543210',
+        addressText: 'Indiranagar 100 Feet Rd, Bengaluru',
+        city: 'Bengaluru',
+        lat: 12.9716,
+        lng: 77.5946,
+        diet: 'veg',
+        allergens: ['peanut'],
+        budgetPaise: 50000,
+      },
+      {
+        id: 'usr_demo_jain_bom',
+        email: 'demojain@twiggy.dev',
+        name: 'Aarav (Jain · No Dairy)',
+        phone: '+919876543211',
+        addressText: 'Marine Drive, Nariman Point, Mumbai',
+        city: 'Mumbai',
+        lat: 18.922,
+        lng: 72.8258,
+        diet: 'jain',
+        allergens: ['dairy'],
+        budgetPaise: 60000,
+      },
+      {
+        id: 'usr_demo_nonveg_del',
+        email: 'demononveg@twiggy.dev',
+        name: 'Kabir (Non-veg · No Shellfish)',
+        phone: '+919876543212',
+        addressText: 'Connaught Place, New Delhi',
+        city: 'Delhi',
+        lat: 28.6304,
+        lng: 77.2177,
+        diet: 'nonveg',
+        allergens: ['shellfish'],
+        budgetPaise: 80000,
+      },
+    ];
+    for (const u of demoSeed) {
+      this.domainStore.users.set(u.id, u);
+      this.passwords.set(u.id, defaultHash);
+      this.emails.set(u.email, u.id);
+    }
   }
 
   async createUser(input: CreateUserInput): Promise<UserProfile> {

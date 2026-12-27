@@ -132,6 +132,75 @@ export async function seedDatabase(
   return { restaurants: restaurants.length, dishes: dishes.length };
 }
 
+export async function seedDemoUsers(sql: postgres.Sql): Promise<void> {
+  const { hashPassword } = await import('../domain/auth.ts');
+  const passHash = await hashPassword('KitchenPass#2026');
+  const demoUsers = [
+    {
+      id: 'usr_demo_veg_blr',
+      email: 'demoveg@twiggy.dev',
+      password_hash: passHash,
+      name: 'Meera (Veg · No Peanut)',
+      phone: '+919876543210',
+      address_text: 'Indiranagar 100 Feet Rd, Bengaluru',
+      city: 'Bengaluru',
+      lat: 12.9716,
+      lng: 77.5946,
+      diet: 'veg',
+      allergens: JSON.stringify(['peanut']),
+      budget_paise: 50000,
+      is_eval: false,
+    },
+    {
+      id: 'usr_demo_jain_bom',
+      email: 'demojain@twiggy.dev',
+      password_hash: passHash,
+      name: 'Aarav (Jain · No Dairy)',
+      phone: '+919876543211',
+      address_text: 'Marine Drive, Nariman Point, Mumbai',
+      city: 'Mumbai',
+      lat: 18.922,
+      lng: 72.8258,
+      diet: 'jain',
+      allergens: JSON.stringify(['dairy']),
+      budget_paise: 60000,
+      is_eval: false,
+    },
+    {
+      id: 'usr_demo_nonveg_del',
+      email: 'demononveg@twiggy.dev',
+      password_hash: passHash,
+      name: 'Kabir (Non-veg · No Shellfish)',
+      phone: '+919876543212',
+      address_text: 'Connaught Place, New Delhi',
+      city: 'Delhi',
+      lat: 28.6304,
+      lng: 77.2177,
+      diet: 'nonveg',
+      allergens: JSON.stringify(['shellfish']),
+      budget_paise: 80000,
+      is_eval: false,
+    },
+  ];
+
+  for (const u of demoUsers) {
+    await sql`
+      INSERT INTO users (
+        id, email, password_hash, name, phone, address_text, city, lat, lng, diet, allergens, budget_paise, is_eval
+      ) VALUES (
+        ${u.id}, ${u.email}, ${u.password_hash}, ${u.name}, ${u.phone}, ${u.address_text}, ${u.city},
+        ${u.lat}, ${u.lng}, ${u.diet}, ${u.allergens}::jsonb, ${u.budget_paise}, ${u.is_eval}
+      )
+      ON CONFLICT (email) DO NOTHING
+    `;
+    await sql`
+      INSERT INTO carts (user_id, restaurant_id, session_allergens)
+      VALUES (${u.id}, NULL, '[]'::jsonb)
+      ON CONFLICT (user_id) DO NOTHING
+    `;
+  }
+}
+
 export async function ensureBootstrapped(
   sql: postgres.Sql,
   dataDir = process.env.DATA_DIR ?? 'data/twiggy_genie_v1',
@@ -142,6 +211,9 @@ export async function ensureBootstrapped(
   if (Number(rCount) < 120 || Number(dCount) < 3000) {
     await seedDatabase(sql, dataDir);
   }
+  await seedDemoUsers(sql).catch((err) => {
+    console.error('Warning: seedDemoUsers failed (non-fatal):', err);
+  });
   const [{ count: finalR }] = await sql<[{ count: string }]>`SELECT COUNT(*)::text AS count FROM restaurants`;
   const [{ count: finalD }] = await sql<[{ count: string }]>`SELECT COUNT(*)::text AS count FROM dishes`;
   return { restaurants: Number(finalR), dishes: Number(finalD) };
