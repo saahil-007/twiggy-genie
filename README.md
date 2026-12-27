@@ -22,7 +22,11 @@ Built across **6 Indian cities** (`Bengaluru`, `Mumbai`, `Delhi`, `Hyderabad`, `
 
 The animated **8-scene walkthrough preview** below plays **directly inline** inside this README—capturing live browser sessions, voice & Hinglish ordering, safety hold stamps, group ordering, MCP client setup, and animated architectural pipelines:
 
-![Twiggy Genie — 8-Scene Product & Architecture Walkthrough](docs/assets/walkthrough-preview.webp)
+![Twiggy Genie — 8-Scene Product & Architecture Walkthrough](
+
+https://github.com/user-attachments/assets/89d1e8d3-ee80-4ee9-9b81-2203342d49dc
+
+)
 
 - **Watch Full `2m 50s` `1080p` Narrated Video in Browser (No Download):** **[`https://twiggy-genie-hazy.onrender.com/demo`](https://twiggy-genie-hazy.onrender.com/demo)** — streams [`docs/assets/twiggy-genie-walkthrough.mp4`](docs/assets/twiggy-genie-walkthrough.mp4) (`1920×1080` @ `24 fps`, H.264 High + AAC `48 kHz` neural voiceover, `5.14 MB`, `+faststart`) via HTTP `206` byte-range requests.
 - *Optional GitHub `<video controls>` tip:* GitHub Markdown strips raw HTML `<video>` tags that reference relative repo paths. The `walkthrough-preview.webp` showcase above plays inline natively on GitHub; to additionally embed GitHub's native sound-on `<video controls>` player right inside this page, open `README.md` in GitHub's web editor and drag-and-drop `docs/assets/twiggy-genie-walkthrough.mp4` onto this section to insert a `user-attachments` asset URL.
