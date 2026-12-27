@@ -11,11 +11,11 @@
 
 ## AI Project Walkthrough Video
 
-Click the storyboard poster below (or open [`docs/assets/twiggy-genie-walkthrough.mp4`](docs/assets/twiggy-genie-walkthrough.mp4)) for the full **2m 47s 1080p AI-narrated architectural walkthrough** covering all three system layers, PostgreSQL locking, auth/CSRF & `/mcp` boundaries, Genie guardrails, G1–G3 + Bonus UX, audit hardening, and M6 benchmarks:
+Click the showcase poster below (or open [`docs/assets/twiggy-genie-walkthrough.mp4`](docs/assets/twiggy-genie-walkthrough.mp4)) for the full **1m 37s 1080p AI-narrated live product & architectural walkthrough**—combining animated system diagrams and moving blueprint backgrounds with real captured app demos of Paper-Rail ordering, SSE tool chits, OpenStreetMap Kitchen Pass signup, SHA-256 Confirmation Stub + Tiffin tracking, shared-link Group Orders, and Streamable HTTP `/mcp` setup:
 
 [![Twiggy Genie AI Walkthrough Video Poster](docs/assets/walkthrough-poster.png)](docs/assets/twiggy-genie-walkthrough.mp4)
 
-- **Direct Video File:** [`docs/assets/twiggy-genie-walkthrough.mp4`](docs/assets/twiggy-genie-walkthrough.mp4) (`1920x1080`, H.264 + AAC `48kHz` stereo, `7.5 MB`, narrated with Gemini `gemini-3.8-flash-lite-tts`)
+- **Direct Video File:** [`docs/assets/twiggy-genie-walkthrough.mp4`](docs/assets/twiggy-genie-walkthrough.mp4) (`1920x1080` @ 30fps, H.264 + AAC `48kHz` stereo, `8.2 MB`, narrated with Gemini TTS over real live UI recordings)
 
 ---
 
